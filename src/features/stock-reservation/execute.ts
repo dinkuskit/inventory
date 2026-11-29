@@ -662,7 +662,7 @@ export function executePackStockInTransaction(
 			command.commandId,
 			commandDigest,
 			"insufficient_on_hand",
-			"Physical stock is not enough to pack this quantity.",
+			"Physical stock is not enough to pack this quantity. Reconcile physical stock or reduce the packing quantity.",
 		);
 	}
 
@@ -808,7 +808,7 @@ export function executePackAllStockInTransaction(
 				command.commandId,
 				commandDigest,
 				"insufficient_on_hand",
-				"Physical stock is not enough to pack this quantity.",
+				"Physical stock is not enough to pack this quantity. Reconcile physical stock or reduce the packing quantity.",
 			);
 		}
 		const after = applyPackDelta(before, current.quantity.value);
@@ -1110,7 +1110,7 @@ export function executePackSomeStockInTransaction(
 			command.commandId,
 			commandDigest,
 			"insufficient_on_hand",
-			"Physical stock is not enough to pack this quantity.",
+			"Physical stock is not enough to pack this quantity. Reconcile physical stock or reduce the packing quantity.",
 		);
 	}
 	const after = applyPackDelta(before, command.payload.quantity.value);

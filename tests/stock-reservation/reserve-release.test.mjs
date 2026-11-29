@@ -373,6 +373,36 @@ test("order-line lookup prefers live holds over historical reservations", async 
   assert.equal(found.reservationId, `${key}-z_live`);
   db.prepare("DELETE FROM inventory_reservations WHERE reservation_id = ?").run(`${key}-z_live`);
   const historical = await store.runTransaction("pool_test", tx => tx.getReservationByOrderLineKey(key));
-  assert.equal(historical.reservationId, `${key}-a_history`);
+  assert.equal(historical.reservationId, `${key}-b_history`);
+ }
+});
+
+// Predecessor databases allowed a replacement after canceling the original hold.
+test("reopened predecessor history resolves the later fulfilled replacement", async (t) => {
+ for (const status of ["packed", "delivered"]) {
+  const filePath = await databasePath(t, `replacement-${status}`);
+  let store = createLocalSqliteTestStore({ filePath });
+  await seedHats(store);
+  store.close();
+  const db = new DatabaseSync(filePath);
+  const orderLine = { kind: "commerce.order_line", id: "OL-1842" };
+  for (const [id, lifecycle, quantity, createdAt] of [
+   ["a_old", "canceled", "3", "2026-09-25T12:00:00.000Z"],
+   ["z_new", status, "5", "2026-09-25T13:00:00.000Z"],
+  ]) {
+   const record = { schema: "dinkuskit.inventory.reservation/v1", reservationId: id,
+    poolId: "pool_test", locationId: "location_north", skuId: "sku_hat", orderLine,
+    quantity: { value: "0", unit: "each" }, originalQuantity: { value: quantity, unit: "each" },
+    status: lifecycle, version: "2", createdAt, createdBy: principal };
+   db.prepare(`INSERT INTO inventory_reservations (pool_id, reservation_id, order_line_key, status, version, reservation_json) VALUES (?, ?, ?, ?, 2, ?)`).run("pool_test", id, JSON.stringify([orderLine.kind, orderLine.id]), lifecycle, JSON.stringify(record));
+  }
+  db.close();
+  store = createLocalSqliteTestStore({ filePath });
+  const result = await createReserveStock({ store, now: () => new Date("2026-09-25T14:00:00.000Z"), createReservationId: () => "unexpected", createReceiptId: () => "rcpt_retry" })(reserveCommand({
+   commandId: `cmd_retry_${status}`, payload: { skuId: "sku_hat", orderLine, quantity: { value: "5", unit: "each" } },
+  }), { principal });
+  assert.equal(result.outcome, "existing");
+  assert.equal(result.reservation.reservationId, "z_new");
+  store.close();
  }
 });

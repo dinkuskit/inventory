@@ -682,7 +682,7 @@ export function executeStockTransferCommandInTransaction(
 			 compareExactDecimal(effect.balanceAfter.available.value, effect.balanceBefore?.available.value ?? "0") < 0)
 		)) {
 		return durableRejection(transaction, command, commandDigest,
-			"insufficient_available", "Available origin stock is not enough for this transfer.");
+			"insufficient_available", "Available origin stock is not enough for this transfer. Reconcile physical stock, reduce the transfer quantity, or release blocking reservations.");
 	}
 	const receipt: StockTransferReceiptV2 = {
 		schema: RECEIPT_SCHEMA,
