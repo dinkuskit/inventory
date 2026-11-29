@@ -308,6 +308,7 @@ export type StockTransferLineStock = Readonly<{
 }>;
 
 export type StockTransferRejectionCode =
+	| "insufficient_available"
 	| "command_id_conflict"
 	| "transfer_not_found"
 	| "transfer_not_created"

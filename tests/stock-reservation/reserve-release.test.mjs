@@ -216,7 +216,7 @@ test("the same order line returns the original hold or conflicts", async (t) => 
 	assert.equal(conflict.code, "order_line_conflict");
 });
 
-test("a canceled order line can be reserved again with a new id", async (t) => {
+test("a released order line deduplicates against its durable history", async (t) => {
 	const store = createLocalSqliteTestStore({
 		filePath: await databasePath(t, "again"),
 	});
@@ -255,8 +255,8 @@ test("a canceled order line can be reserved again with a new id", async (t) => {
 		reserveCommand({ commandId: "cmd_reserve_hat_again" }),
 		{ principal },
 	);
-	assert.equal(again.outcome, "reserved");
-	assert.equal(again.reservation.reservationId, "rsv_hat_002");
+	assert.equal(again.outcome, "existing");
+	assert.equal(again.reservation.reservationId, "rsv_hat_001");
 });
 
 test("distinct order lines with a separator keep separate holds", async (t) => {

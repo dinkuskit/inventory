@@ -363,6 +363,19 @@ class SqliteInventoryTransaction implements InventoryTransaction {
 				.get(this.#poolId, orderLineKey) as DatabaseRow | undefined,
 		);
 	}
+	getReservationByOrderLineKey(
+		orderLineKey: string,
+	): ReservationRecord | null {
+		return reservationFrom(
+			this.#database
+				.prepare(
+					`SELECT reservation_json
+					 FROM inventory_reservations
+					 WHERE pool_id = ? AND order_line_key = ? ORDER BY reservation_id LIMIT 1`,
+				)
+				.get(this.#poolId, orderLineKey) as DatabaseRow | undefined,
+		);
+	}
 
 	getLocation(locationId: string): LocationRecord | null {
 		return locationFrom(

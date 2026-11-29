@@ -901,7 +901,7 @@ test("unsupported backorder policy rejects the whole basket", async (t) => {
 	assert.equal((await balances(store)).hat.reserved.value, "0");
 });
 
-test("named-hold release still allows a new named hold outside checkout operations", async (t) => {
+test("named-hold release deduplicates historical order lines outside checkout operations", async (t) => {
 	const store = createLocalSqliteTestStore({
 		filePath: await databasePath(t, "named-hold"),
 	});
@@ -972,8 +972,8 @@ test("named-hold release still allows a new named hold outside checkout operatio
 		},
 		{ principal },
 	);
-	assert.equal(again.outcome, "reserved");
-	assert.equal(again.reservation.reservationId, "rsv_named_hat_2");
+	assert.equal(again.outcome, "existing");
+	assert.equal(again.reservation.reservationId, "rsv_named_hat");
 });
 
 test("precommit transaction interruption rolls back every basket hold", async (t) => {

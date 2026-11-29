@@ -380,7 +380,7 @@ test("persists a zero Created draft, edits planning stock, replays, and cancels 
 	});
 });
 
-test("allows negative availability with an exact transfer warning and canonical history", async (t) => {
+test("rejects a five-unit transfer when eight of ten units are reserved", async (t) => {
 	const filePath = await databasePath(t, "warning");
 	const store = createLocalSqliteTestStore({ filePath });
 	t.after(() => store.close());
@@ -397,40 +397,9 @@ test("allows negative availability with an exact transfer warning and canonical 
 		reference: "ST-WARNING",
 		lines: [{ skuId: "sku_hat", quantity: { value: "5", unit: "each" } }],
 	}), { principal });
-	assert.equal(result.outcome, "committed");
-	assert.deepEqual(result.warnings, [{
-		code: "negative_available",
-		skuId: "sku_hat",
-		locationId: "location_origin",
-		reservedForOrders: { value: "8", unit: "each" },
-		outgoingTransferCommitted: { value: "5", unit: "each" },
-		oversoldBy: { value: "3", unit: "each" },
-		message: "This transfer will leave you with -3 stock. 8 are reserved for orders.",
-	}]);
-	const noteOnlyEdit = await boundary(store, { receiptPrefix: "rcpt_warning_edit" })(
-		updateCommand(result.transfer, { note: "Carrier confirmed" }, "cmd_transfer_warning_edit"),
-		{ principal },
-	);
-	assert.equal(noteOnlyEdit.outcome, "committed");
-	assert.deepEqual(noteOnlyEdit.warnings, result.warnings);
-	assert.deepEqual(result.receipt.principal, principal);
-	assert.equal(result.receipt.effects.length, 2);
-	assert.equal(
-		(await store.readBalance({ poolId: "pool_test", locationId: "location_origin", skuId: "sku_hat" })).available.value,
-		"-3",
-	);
-	const mutation = await createReadInventoryMutation({ store })({
-		receiptId: result.receipt.receiptId,
-	});
-	assert.equal(mutation.outcome, "found");
-	assert.equal(mutation.result.receipt.type, "transfer.create");
-	const history = await createReadReceiptHistory({ store })({
-		poolId: "pool_test",
-		scope: { kind: "location", locationId: "location_destination" },
-	});
-	assert.deepEqual(history.receipts.map((receipt) => receipt.type), [
-		"transfer.create",
-	]);
+	assert.equal(result.outcome, "rejected");
+ assert.equal(result.code, "insufficient_available");
+ assert.equal((await store.readBalance({poolId:"pool_test",locationId:"location_origin",skuId:"sku_hat"})).available.value, "2");
 });
 
 test("atomically replaces a multi-SKU destination and preserves commitments through an adjustment", async (t) => {
