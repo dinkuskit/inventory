@@ -207,6 +207,9 @@ export interface InventoryTransaction {
 	getActiveReservationByOrderLineKey(
 		orderLineKey: string,
 	): ReservationRecord | null;
+	getReservationByOrderLineKey(
+		orderLineKey: string,
+	): ReservationRecord | null;
 	getLocation(locationId: string): LocationRecord | null;
 	getLocationByNameKey(nameKey: string): LocationRecord | null;
 	listLocationBalanceBlockers(

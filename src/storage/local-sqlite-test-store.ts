@@ -363,6 +363,26 @@ class SqliteInventoryTransaction implements InventoryTransaction {
 				.get(this.#poolId, orderLineKey) as DatabaseRow | undefined,
 		);
 	}
+	getReservationByOrderLineKey(
+		orderLineKey: string,
+	): ReservationRecord | null {
+		return reservationFrom(
+			this.#database
+				.prepare(
+					`SELECT reservation_json
+					 FROM inventory_reservations
+					 WHERE pool_id = ? AND order_line_key = ?
+				 ORDER BY CASE
+				            WHEN status IN ('not_shipped', 'partially_packed') THEN 0
+				            WHEN status IN ('packed', 'delivered') THEN 1
+				            ELSE 2 END,
+				          json_extract(reservation_json, '$.createdAt') DESC,
+				          json_extract(reservation_json, '$.updatedAt') DESC,
+				          reservation_id LIMIT 1`,
+				)
+				.get(this.#poolId, orderLineKey) as DatabaseRow | undefined,
+		);
+	}
 
 	getLocation(locationId: string): LocationRecord | null {
 		return locationFrom(

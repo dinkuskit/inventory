@@ -363,6 +363,27 @@ class CloudflareSqliteInventoryTransaction implements InventoryTransaction {
 			),
 		);
 	}
+	getReservationByOrderLineKey(
+		orderLineKey: string,
+	): ReservationRecord | null {
+		return reservationFrom(
+			first(
+				this.#storage,
+				`SELECT reservation_json
+				 FROM inventory_reservations
+				 WHERE pool_id = ? AND order_line_key = ?
+				 ORDER BY CASE
+				            WHEN status IN ('not_shipped', 'partially_packed') THEN 0
+				            WHEN status IN ('packed', 'delivered') THEN 1
+				            ELSE 2 END,
+				          json_extract(reservation_json, '$.createdAt') DESC,
+				          json_extract(reservation_json, '$.updatedAt') DESC,
+				          reservation_id LIMIT 1`,
+				this.#poolId,
+				orderLineKey,
+			),
+		);
+	}
 
 	getLocation(locationId: string): LocationRecord | null {
 		return locationFrom(
