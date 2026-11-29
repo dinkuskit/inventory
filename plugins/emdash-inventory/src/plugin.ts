@@ -239,6 +239,7 @@ const moveDataSchema = z.object({
 	skuDisplayName: z.string(),
 	quantity: qty,
 	expiresAt: z.number(),
+	planningDate: z.optional(z.iso.date()),
 	transferId: z.optional(z.string()),
 	transferVersion: z.optional(z.string()),
 });
@@ -621,11 +622,13 @@ async function executeLocationMoveConfirm(ctx: PluginContext, adminId: string, t
 	let revision: string | null = record.revision;
 	let frozen = intent;
 	if (intent.status === "preview") {
-		if (intent.expiresAt <= Date.now()) {
+		const confirmedAt = new Date();
+		if (intent.expiresAt <= confirmedAt.getTime()) {
 			await ctx.kv.compareAndDelete(LOC_MOVE_KEY, record.revision);
 			return notice("Preview expired", "The preview expired. Prepare it again.");
 		}
-		frozen = { ...intent, status: "pending" };
+		// Freeze the create payload before sending it under this intent's key.
+		frozen = { ...intent, status: "pending", planningDate: confirmedAt.toISOString().slice(0, 10) };
 		const cas = await ctx.kv.compareAndSet(LOC_MOVE_KEY, record.revision, frozen);
 		if (!cas.applied) return render(ctx, adminId);
 		revision = (cas as { revision?: string }).revision ?? null;
@@ -660,15 +663,16 @@ async function executeLocationMoveConfirm(ctx: PluginContext, adminId: string, t
 	};
 
 	if (!tid) {
-		const today = new Date().toISOString().slice(0, 10);
+		// An older pending request has no proven payload for the original key.
+		if (!frozen.planningDate) return render(ctx, adminId);
 		const res = await send("transfer.create", "create", {
 			reference: null,
 			originLocationId: frozen.originLocationId,
 			destinationLocationId: frozen.destinationLocationId,
 			lines: [{ skuId: frozen.skuId, quantity: frozen.quantity }],
 			note: null,
-			expectedDispatchDate: today,
-			expectedArrivalDate: today,
+			expectedDispatchDate: frozen.planningDate,
+			expectedArrivalDate: frozen.planningDate,
 		}, []);
 		if (!res) return render(ctx, adminId);
 		if (!res.ok || res.raw?.outcome === "rejected") return fail(res.raw, "transfer_create_failed");
@@ -777,10 +781,18 @@ twoButtons("confirm_opening_balance", "Confirm initial stock", opening.command.c
 				twoButtons("confirm_location_move", "Confirm location move", move.commandId, "cancel_location_move", "Cancel", move.commandId),
 			]);
 		}
-		if (move.status === "pending") return page([
-			{ type: "banner", variant: "alert", title: "Location move outcome unknown / pending", description: `Command ${move.commandId} is unconfirmed. Retry.` },
-			button("retry_location_move", "Retry move", move.commandId),
-		]);
+		if (move.status === "pending") {
+			if (!move.transferId && !move.planningDate) {
+				return page([
+					{ type: "banner", variant: "alert", title: "Location move needs review", description: "Original date missing. Check the ledger before moving this stock again." },
+					{ type: "context", text: `Command: ${move.commandId}:create` },
+				]);
+			}
+			return page([
+				{ type: "banner", variant: "alert", title: "Location move outcome unknown / pending", description: `Command ${move.commandId} is unconfirmed. Retry.` },
+				button("retry_location_move", "Retry move", move.commandId),
+			]);
+		}
 		if (move.status === "committed") return terminalPage("Location move committed", `Moved ${move.quantity.value} ${move.quantity.unit} to ${move.destinationLocationName}. Receipt ${move.receipt.receiptId}.`, "clear_location_move_result", move.commandId);
 		return terminalPage("Location move rejected", `Rejected code: ${move.code}. ${move.message ?? ""}`, "clear_location_move_result", move.commandId, true);
 	}
