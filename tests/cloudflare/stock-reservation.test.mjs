@@ -161,11 +161,11 @@ describe("stock reservation Cloudflare parity", () => {
 
 			const v5Reservation = {
 				schema: "dinkuskit.inventory.reservation/v1",
-				reservationId: "rsv_cf_pack",
+				reservationId: "z_new",
 				poolId,
 				locationId: "location_north",
 				skuId: "sku_hat",
-				quantity: { value: "3", unit: "each" },
+				quantity: { value: "5", unit: "each" },
 				orderLine: { kind: "commerce.order_line", id: "OL-1842" },
 				status: "active",
 				version: "1",
@@ -202,15 +202,23 @@ describe("stock reservation Cloudflare parity", () => {
 						   (pool_id, reservation_id, order_line_key, status, version, reservation_json)
 						 VALUES (?, ?, ?, 'active', 1, ?)`,
 						poolId,
-						"rsv_cf_pack",
+						"z_new",
 						JSON.stringify(["commerce.order_line", "OL-1842"]),
 						JSON.stringify(v5Reservation),
 					)
 					.toArray();
+                state.storage.sql.exec(`INSERT INTO inventory_reservations
+                  (pool_id, reservation_id, order_line_key, status, version, reservation_json)
+                  VALUES (?, 'a_old', ?, 'canceled', 2, ?)`, poolId,
+                  JSON.stringify(["commerce.order_line", "OL-1842"]),
+                  JSON.stringify({ ...v5Reservation, reservationId: "a_old", status: "canceled",
+                    quantity: { value: "3", unit: "each" }, createdAt: "2026-09-25T11:00:00.000Z",
+                    canceledAt: "2026-09-25T11:30:00.000Z", canceledBy: principal })).toArray();
+
 				state.storage.sql
 					.exec(
 						`UPDATE inventory_balances
-						 SET reserved_value = '3', available_value = '7', version = 2
+						 SET reserved_value = '5', available_value = '5', version = 2
 						 WHERE pool_id = ? AND location_id = 'location_north' AND sku_id = 'sku_hat'`,
 						poolId,
 					)
@@ -228,7 +236,7 @@ describe("stock reservation Cloudflare parity", () => {
 				String(
 					state.storage.sql
 						.exec(
-							"SELECT reservation_json FROM inventory_reservations WHERE reservation_id = 'rsv_cf_pack'",
+							"SELECT reservation_json FROM inventory_reservations WHERE reservation_id = 'z_new'",
 						)
 						.one().reservation_json,
 					),
@@ -236,7 +244,7 @@ describe("stock reservation Cloudflare parity", () => {
 			expect(upgraded.packedAt).toBe(null);
 			expect(upgraded.packedBy).toBe(null);
 			expect(upgraded.status).toBe("not_shipped");
-			expect(upgraded.originalQuantity).toEqual({ value: "3", unit: "each" });
+			expect(upgraded.originalQuantity).toEqual({ value: "5", unit: "each" });
 
 			const pack = createPackStock({
 				store,
@@ -248,13 +256,23 @@ describe("stock reservation Cloudflare parity", () => {
 				commandId: "cmd_cf_pack",
 				type: "stock.pack",
 				context: { siteId: "site_test", poolId },
-				payload: { reservationId: "rsv_cf_pack" },
+				payload: { reservationId: "z_new" },
 				references: [],
 			};
 			const packed = await pack(command, { principal });
 			expect(packed.outcome).toBe("packed");
 			expect(packed.reservation.packedAt).toBe("2026-09-25T12:05:00.000Z");
 			expect(await pack(command, { principal })).toEqual(packed);
+            const retry = await createReserveStock({ store,
+              now: () => new Date("2026-09-25T14:00:00.000Z"),
+              createReservationId: () => "unexpected", createReceiptId: () => "unexpected" })({
+              schema: "dinkuskit.inventory.command/v1", commandId: "retry_replacement",
+              type: "stock.reserve", context: { siteId: "site_test", poolId, locationId: "location_north" },
+              payload: { skuId: "sku_hat", orderLine: v5Reservation.orderLine, quantity: { value: "5", unit: "each" } }, references: [],
+            }, { principal });
+            expect(retry.outcome).toBe("existing");
+            expect(retry.reservation.reservationId).toBe("z_new");
+
 			const read = createReadSkuLocationBalance({ store });
 			expect(
 				(
@@ -265,9 +283,9 @@ describe("stock reservation Cloudflare parity", () => {
 					})
 				).balance,
 			).toMatchObject({
-				onHand: { value: "7", unit: "each" },
+				onHand: { value: "5", unit: "each" },
 				reserved: { value: "0", unit: "each" },
-				available: { value: "7", unit: "each" },
+				available: { value: "5", unit: "each" },
 			});
 		});
 	});
@@ -738,4 +756,24 @@ describe("stock reservation Cloudflare parity", () => {
 			});
 		});
 	});
+});
+
+describe("order-line reservation precedence", () => {
+ it("prefers live holds and falls back to history only without a live hold", async ({ expect }) => {
+  const poolId = "pool_live_precedence";
+  await runInDurableObject(env.INVENTORY_POOLS.getByName(poolId), async (_instance, state) => {
+   const store = createCloudflareSqliteInventoryStore({ storage: state.storage, poolId });
+   for (const status of ["not_shipped", "partially_packed"]) {
+    const key = `order-line-${status}`;
+    for (const [id, lifecycle] of [["a_history", "canceled"], ["b_history", "packed"], ["c_history", "delivered"], ["z_live", status]]) {
+     state.storage.sql.exec(`INSERT INTO inventory_reservations (pool_id, reservation_id, order_line_key, status, version, reservation_json) VALUES (?, ?, ?, ?, 1, ?)`, poolId, `${key}-${id}`, key, lifecycle, JSON.stringify({ reservationId: `${key}-${id}`, status: lifecycle })).toArray();
+    }
+    const found = await store.runTransaction(poolId, tx => tx.getReservationByOrderLineKey(key));
+    expect(found.reservationId).toBe(`${key}-z_live`);
+    state.storage.sql.exec("DELETE FROM inventory_reservations WHERE reservation_id = ?", `${key}-z_live`).toArray();
+    const historical = await store.runTransaction(poolId, tx => tx.getReservationByOrderLineKey(key));
+    expect(historical.reservationId).toBe(`${key}-b_history`);
+   }
+  });
+ });
 });

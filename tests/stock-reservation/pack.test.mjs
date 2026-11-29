@@ -1,3 +1,4 @@
+import { DatabaseSync } from "node:sqlite";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -6,6 +7,8 @@ import test from "node:test";
 
 import {
 	createPackStock,
+	createPackAllStock,
+	createPackSomeStock,
 	createReadSkuLocationBalance,
 	createReleaseStock,
 	createReserveStock,
@@ -119,6 +122,9 @@ test("pack consumes the full hold and leaves available unchanged", async (t) => 
 	assert.equal(found.balance.onHand.value, "7");
 	assert.equal(found.balance.reserved.value, "0");
 	assert.equal(found.balance.available.value, "7");
+ const replay = await createReserveStock({store, now:()=>new Date(), createReservationId:()=> "must_not_allocate", createReceiptId:()=> "must_not_write"})({...reserveCommand(), commandId:"cmd_replay_after_pack"}, {principal});
+ assert.equal(replay.outcome, "existing");
+ assert.equal(replay.reservation.status, "packed");
 });
 
 test("pack replay returns the original packed result", async (t) => {
@@ -200,4 +206,34 @@ test("pack rejects an already packed hold", async (t) => {
 	);
 	assert.equal(again.outcome, "rejected");
 	assert.equal(again.code, "reservation_already_packed");
+});
+
+test("pack fails closed when physical stock is below the hold", async (t) => {
+	const filePath = await databasePath(t, "short-physical");
+ const store = createLocalSqliteTestStore({
+		filePath,
+	});
+	await seedHats(store);
+	await createReserveStock({
+		store,
+		now: () => new Date("2026-09-25T12:00:00.000Z"),
+		createReservationId: () => "rsv_hat_001",
+		createReceiptId: () => "rcpt_reserve_hat",
+	})(reserveCommand(), { principal });
+ const db = new DatabaseSync(filePath);
+ db.exec("UPDATE inventory_balances SET on_hand_value = '2', available_value = '-1' WHERE sku_id = 'sku_hat'");
+ db.close();
+	const packed = await createPackStock({
+		store,
+		now: () => new Date("2026-09-25T12:05:00.000Z"),
+		createReceiptId: () => "rcpt_pack_hat",
+	})(packCommand(), { principal });
+ assert.equal(packed.outcome, "rejected");
+ assert.equal(packed.code, "insufficient_on_hand");
+ const deps = {store, now:()=>new Date(), createReceiptId:()=> "must_not_write"};
+ const all = {...packCommand(), commandId:"cmd_pack_all_short", type:"stock.pack_all", payload:{reservationIds:["rsv_hat_001"]}};
+ const some = {...packCommand(), commandId:"cmd_pack_some_short", type:"stock.pack_some", payload:{reservationId:"rsv_hat_001", quantity:{value:"3",unit:"each"}}};
+ assert.equal((await createPackAllStock(deps)(all,{principal})).code, "insufficient_on_hand");
+ assert.equal((await createPackSomeStock(deps)(some,{principal})).code, "insufficient_on_hand");
+ assert.equal((await store.readBalance({poolId:"pool_test",locationId:"location_north",skuId:"sku_hat"})).onHand.value, "2");
 });

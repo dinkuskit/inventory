@@ -168,19 +168,21 @@ A zero-quantity Created draft has no balance effect. A positive Created line:
 
 Created edits atomically release the old effects and apply the complete new
 effects. Cancel atomically releases every remaining outgoing commitment and
-expected inbound quantity while leaving on-hand unchanged. Quantities may make
-origin available negative; the committed result carries an exact
-`negative_available` warning with the order-reserved, transfer-committed, and
-oversold quantities. Per-line read context adds the current Created quantity
+expected inbound quantity while leaving on-hand unchanged. Creation and edits
+fail closed with `insufficient_available` when new commitments exceed origin
+available stock (crediting the transfer's own prior commitment on edits).
+Cancel and stock-restoring corrections remain possible.
+Per-line read context adds the current Created quantity
 back to stored available so `originMovable` subtracts reservations and other
 transfers without counting the current transfer twice. It also exposes
 destination on-hand, projected origin available, and explicit availability.
 
 Dispatch removes the current outgoing commitment, decrements origin on-hand,
 removes destination expected, and increments destination in-transit. Customer
-orders retain priority. Insufficient movable stock is a visible warning, not a
-block; for 10 physical, 8 reserved, and 5 to move it reports:
-`This transfer will leave you with -3 stock. 8 are reserved for orders.`
+orders retain priority. Dispatch fails closed with `insufficient_available`
+if the origin no longer has enough movable stock, including for legacy
+Created transfers that already exceed available stock. For 10 physical,
+8 reserved, and 5 to move, creation or dispatch rejects without stock effects.
 
 Reopen applies the exact inverse: it restores origin on-hand and outgoing
 commitment, removes destination in-transit, and restores destination expected.
@@ -226,7 +228,7 @@ Cloudflare migration proof. Required tests cover:
 
 - command normalization, reference/date/line invariants, and public entry;
 - zero drafts, positive commitments/expected quantities, current-transfer-aware
-  movable stock, exact order-priority warnings, replay, changed-command
+  movable stock, fail-closed order-priority rejection, replay, changed-command
   conflict, reference uniqueness, and stale transitions;
 - atomic edit and cancel effects across multiple lines and locations;
 - exact dispatch, reopen, and whole-receipt physical/planning effects, automatic

@@ -222,6 +222,7 @@ export type StockReservationReceiptV2 = Readonly<{
 }>;
 
 export type StockReservationRejectionCode =
+	| "insufficient_on_hand"
 	| "command_id_conflict"
 	| "location_not_found"
 	| "location_not_active"
