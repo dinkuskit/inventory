@@ -153,6 +153,7 @@ export type StockTransferListPosition = Readonly<{
 	sortDate: string;
 	updatedAt: string;
 	transferId: string;
+	snapshotUpdatedAt: string;
 }>;
 
 export type ListStockTransfersQuery = Readonly<{

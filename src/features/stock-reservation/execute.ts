@@ -533,6 +533,19 @@ export function executeReleaseStockInTransaction(
 			"The reservation is not active.",
 		);
 	}
+	const packedQuantity = subtractExactDecimal(
+		current.originalQuantity.value,
+		current.quantity.value,
+	);
+	if (compareExactDecimal(packedQuantity, "0") > 0) {
+		return durableRejection(
+			transaction,
+			command.commandId,
+			commandDigest,
+			"reservation_already_packed",
+			"A partially packed reservation cannot be released. Unpack the packed stock first.",
+		);
+	}
 
 	const key = {
 		poolId: command.context.poolId,

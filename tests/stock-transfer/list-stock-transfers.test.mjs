@@ -636,3 +636,73 @@ test("fails closed on status drift, impossible lifecycle dates, and paged termin
 		/position is invalid/u,
 	);
 });
+
+test("an open transfer edited past the cursor does not repeat on later pages", async (t) => {
+	const filePath = await databasePath(t, "moved-past-cursor");
+	const transfers = [
+		transfer({
+			transferId: "transfer_moved",
+			status: "created",
+			updatedAt: "2026-08-25T09:00:00.000Z",
+			expectedDispatchDate: "2026-09-01",
+		}),
+		transfer({
+			transferId: "transfer_steady",
+			status: "created",
+			updatedAt: "2026-08-25T09:00:00.000Z",
+			expectedDispatchDate: "2026-09-02",
+		}),
+	];
+	await seedDatabase(filePath, {
+		locations: activeLocations(),
+		transfers,
+	});
+	const store = createLocalSqliteTestStore({ filePath });
+	t.after(() => store.close());
+	const read = createReadStockTransferList({ store });
+	const query = {
+		poolId: "pool_alpha",
+		view: "open",
+		scope: { kind: "all_locations" },
+		limit: 1,
+	};
+	const first = await read(query);
+	assert.deepEqual(first.transfers.map(({ transferId }) => transferId), [
+		"transfer_moved",
+	]);
+	assert.equal(typeof first.next, "string");
+
+	// The already-returned transfer is edited so its expected dispatch date
+	// moves past the cursor; the edit bumps updatedAt and version.
+	const database = new DatabaseSync(filePath);
+	const moved = {
+		...transfers[0],
+		expectedDispatchDate: "2026-09-10",
+		updatedAt: "2026-08-26T09:00:00.000Z",
+		version: "2",
+	};
+	database.prepare(
+		`UPDATE inventory_transfers
+		 SET version = 2, transfer_json = ?
+		 WHERE pool_id = 'pool_alpha' AND transfer_id = 'transfer_moved'`,
+	).run(JSON.stringify(moved));
+	database.close();
+
+	const seen = [...first.transfers.map(({ transferId }) => transferId)];
+	let cursor = first.next;
+	for (let page = 0; page < 4 && cursor !== null; page += 1) {
+		const result = await read({ ...query, cursor });
+		seen.push(...result.transfers.map(({ transferId }) => transferId));
+		cursor = result.next;
+	}
+	assert.equal(cursor, null);
+	assert.deepEqual(seen, ["transfer_moved", "transfer_steady"]);
+	assert.equal(new Set(seen).size, seen.length);
+
+	// A fresh first-page read shows the moved transfer in its new position.
+	const fresh = await read({ ...query, limit: 50 });
+	assert.deepEqual(fresh.transfers.map(({ transferId }) => transferId), [
+		"transfer_steady",
+		"transfer_moved",
+	]);
+});

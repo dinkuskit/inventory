@@ -632,4 +632,110 @@ describe("stock reservation Cloudflare parity", () => {
 			expect(found.balance.available.value).toBe("7");
 		});
 	});
+
+	it("rejects releasing a partially packed hold without stranding packed stock", async ({
+		expect,
+	}) => {
+		const poolId = "pool_stock_reservation_partial_release";
+		const stub = env.INVENTORY_POOLS.getByName(poolId);
+		await runInDurableObject(stub, async (_instance, state) => {
+			const store = createCloudflareSqliteInventoryStore({
+				storage: state.storage,
+				poolId,
+			});
+			await createFixtureLocation(store, { poolId });
+			await createFixtureManagedSku(store, { poolId, skuId: "sku_hat" });
+			const opening = await createSetOpeningBalance({
+				store,
+				now: () => new Date("2026-09-25T10:00:00.000Z"),
+				createReceiptId: () => "rcpt_cf_partial_opening",
+			})(
+				{
+					schema: "dinkuskit.inventory.command/v1",
+					commandId: "cmd_cf_partial_opening",
+					type: "stock.opening_balance",
+					context: { siteId: "site_test", poolId, locationId: "location_north" },
+					payload: { skuId: "sku_hat", quantity: { value: "10", unit: "each" } },
+					reason: { code: "opening_balance", note: "Set Initial Stock" },
+					references: [],
+					expectedVersions: [
+						{ skuId: "sku_hat", locationId: "location_north", version: "0" },
+					],
+				},
+				{ principal },
+			);
+			expect(opening.outcome).toBe("committed");
+			let receipt = 0;
+			const nextReceipt = () => `rcpt_cf_partial_${++receipt}`;
+			const held = await createReserveStock({
+				store,
+				now: () => new Date("2026-09-25T12:00:00.000Z"),
+				createReservationId: () => "rsv_cf_partial",
+				createReceiptId: nextReceipt,
+			})(
+				{
+					schema: "dinkuskit.inventory.command/v1",
+					commandId: "cmd_cf_partial_reserve",
+					type: "stock.reserve",
+					context: { siteId: "site_test", poolId, locationId: "location_north" },
+					payload: {
+						skuId: "sku_hat",
+						quantity: { value: "3", unit: "each" },
+						orderLine: { kind: "commerce.order_line", id: "OL-PARTIAL" },
+					},
+					references: [],
+				},
+				{ principal },
+			);
+			expect(held.outcome).toBe("reserved");
+			const packedSome = await createPackSomeStock({
+				store,
+				now: () => new Date("2026-09-25T12:05:00.000Z"),
+				createReceiptId: nextReceipt,
+			})(
+				{
+					schema: "dinkuskit.inventory.command/v1",
+					commandId: "cmd_cf_partial_pack_some",
+					type: "stock.pack_some",
+					context: { siteId: "site_test", poolId },
+					payload: {
+						reservationId: "rsv_cf_partial",
+						quantity: { value: "1", unit: "each" },
+					},
+					references: [],
+				},
+				{ principal },
+			);
+			expect(packedSome.outcome).toBe("packed_some");
+			const refused = await createReleaseStock({
+				store,
+				now: () => new Date("2026-09-25T12:06:00.000Z"),
+				createReceiptId: nextReceipt,
+			})(
+				{
+					schema: "dinkuskit.inventory.command/v1",
+					commandId: "cmd_cf_partial_release",
+					type: "stock.release",
+					context: { siteId: "site_test", poolId },
+					payload: { reservationId: "rsv_cf_partial" },
+					references: [],
+				},
+				{ principal },
+			);
+			expect(refused).toMatchObject({
+				outcome: "rejected",
+				code: "reservation_already_packed",
+			});
+			const found = await createReadSkuLocationBalance({ store })({
+				poolId,
+				locationId: "location_north",
+				skuId: "sku_hat",
+			});
+			expect(found.balance).toMatchObject({
+				onHand: { value: "9", unit: "each" },
+				reserved: { value: "2", unit: "each" },
+				available: { value: "7", unit: "each" },
+			});
+		});
+	});
 });

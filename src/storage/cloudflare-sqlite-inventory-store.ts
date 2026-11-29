@@ -128,7 +128,7 @@ function transferListLocationFrom(
 	};
 }
 
-function storedStockTransferListRowFrom(row: SqlRow) {
+function storedStockTransferListRowFrom(row: SqlRow, snapshotUpdatedAt: string) {
 	const transfer = stockTransferFrom(row);
 	if (transfer === null) {
 		throw new Error("Stored stock-transfer list row is missing its transfer.");
@@ -144,7 +144,8 @@ function storedStockTransferListRowFrom(row: SqlRow) {
 		row.sort_date.length === 0 ||
 		typeof row.transfer_updated_at !== "string" ||
 		row.transfer_updated_at.length === 0 ||
-		String(row.transfer_id) !== transfer.transferId
+		String(row.transfer_id) !== transfer.transferId ||
+		snapshotUpdatedAt.length === 0
 	) {
 		throw new Error("Stored stock-transfer list position is invalid.");
 	}
@@ -156,6 +157,7 @@ function storedStockTransferListRowFrom(row: SqlRow) {
 			sortDate: row.sort_date,
 			updatedAt: row.transfer_updated_at,
 			transferId: transfer.transferId,
+			snapshotUpdatedAt,
 		},
 	};
 }
@@ -233,12 +235,24 @@ function commandFrom<
 }
 
 class CloudflareSqliteInventoryTransaction implements InventoryTransaction {
-	readonly #storage: DurableObjectStorage;
+	readonly #backingStorage: DurableObjectStorage;
 	readonly #poolId: string;
+	#closed = false;
 
 	constructor(storage: DurableObjectStorage, poolId: string) {
-		this.#storage = storage;
+		this.#backingStorage = storage;
 		this.#poolId = poolId;
+	}
+
+	get #storage(): DurableObjectStorage {
+		if (this.#closed) {
+			throw new Error("Inventory transaction is closed.");
+		}
+		return this.#backingStorage;
+	}
+
+	close(): void {
+		this.#closed = true;
 	}
 
 	#assertPool(key: SkuLocationKey): void {
@@ -693,7 +707,7 @@ class CloudflareSqliteInventoryTransaction implements InventoryTransaction {
 					`UPDATE inventory_locations
 					 SET name = ?, name_key = ?, status = ?, version = ?,
 					     updated_at = ?, archived_at = ?
-					 WHERE pool_id = ? AND location_id = ?
+					 WHERE pool_id = ? AND location_id = ? AND version = ?
 					 RETURNING location_id`,
 					input.location.name,
 					input.location.nameKey,
@@ -703,6 +717,7 @@ class CloudflareSqliteInventoryTransaction implements InventoryTransaction {
 					input.location.archivedAt,
 					input.location.poolId,
 					input.location.locationId,
+					Number(input.previous.version),
 				)
 				.toArray();
 			if (updated.length !== 1) {
@@ -1004,17 +1019,23 @@ export class CloudflareSqliteInventoryStore implements InventoryStore {
 		if (poolId !== this.#poolId) {
 			throw new Error("A transaction cannot cross inventory pools.");
 		}
-		return this.#storage.transactionSync(() => {
-			const value = operation(
-				new CloudflareSqliteInventoryTransaction(this.#storage, this.#poolId),
-			);
-			if (value instanceof Promise) {
-				throw new TypeError(
-					"Cloudflare SQLite transaction callbacks must be synchronous.",
-				);
-			}
-			return value;
-		});
+		const transaction = new CloudflareSqliteInventoryTransaction(
+			this.#storage,
+			this.#poolId,
+		);
+		try {
+			return this.#storage.transactionSync(() => {
+				const value = operation(transaction);
+				if (value instanceof Promise) {
+					throw new TypeError(
+						"Cloudflare SQLite transaction callbacks must be synchronous.",
+					);
+				}
+				return value;
+			});
+		} finally {
+			transaction.close();
+		}
 	}
 
 	async readBalance(key: SkuLocationKey): Promise<BalanceRecord | null> {
@@ -1120,6 +1141,17 @@ export class CloudflareSqliteInventoryStore implements InventoryStore {
 		const statuses = query.view === "open"
 			? ["created", "in_transit"]
 			: ["received", "canceled"];
+		const snapshotUpdatedAt = query.after?.snapshotUpdatedAt ??
+			String(
+				first(
+					this.#storage,
+					`SELECT MAX(json_extract(transfer_json, '$.updatedAt')) AS snapshot_updated_at
+					 FROM inventory_transfers
+					 WHERE pool_id = ? AND status IN (?, ?)`,
+					query.poolId,
+					...statuses,
+				)?.snapshot_updated_at ?? "",
+			);
 		const clauses = query.locationId === undefined
 			? [
 					`(origin.location_id IS NULL OR destination.location_id IS NULL OR
@@ -1136,6 +1168,11 @@ export class CloudflareSqliteInventoryStore implements InventoryStore {
 				: [query.locationId, query.locationId]),
 		];
 		if (query.after !== undefined) {
+			clauses.push(
+				"transfer_row.transfer_updated_at <= ?",
+				"transfer_row.transfer_id <> ?",
+			);
+			bindings.push(snapshotUpdatedAt, query.after.transferId);
 			const primaryOperator = query.view === "open" ? ">" : "<";
 			clauses.push(
 				`(
@@ -1217,7 +1254,7 @@ export class CloudflareSqliteInventoryStore implements InventoryStore {
 					...bindings,
 				)
 				.toArray()
-				.map(storedStockTransferListRowFrom),
+				.map((row) => storedStockTransferListRowFrom(row, snapshotUpdatedAt)),
 		};
 	}
 

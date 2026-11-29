@@ -1015,4 +1015,69 @@ describe("Inventory Cloudflare storage boundary", () => {
 			).rejects.toThrow("A store cannot read across inventory pools.");
 		});
 	});
+
+	it("rejects stale location versions and closes retained transaction handles", async ({
+		expect,
+	}) => {
+		const poolId = "pool_location_version_guard";
+		const stub = env.INVENTORY_POOLS.getByName(poolId);
+		await runInDurableObject(stub, async (_instance, state) => {
+			const store = createCloudflareSqliteInventoryStore({
+				storage: state.storage,
+				poolId,
+			});
+			const locationAt = (version, name) => ({
+				poolId,
+				locationId: "location_guard",
+				name,
+				nameKey: name.toLocaleLowerCase("en-US"),
+				status: "active",
+				version,
+				createdAt: "2026-08-01T08:00:00.000Z",
+				updatedAt: "2026-08-01T08:00:00.000Z",
+				archivedAt: null,
+			});
+			const created = locationAt("1", "Guard");
+			const renamed = locationAt("2", "Guard Annex");
+			let sequence = 0;
+			const commit = (transaction, previous, location) => {
+				sequence += 1;
+				transaction.commitLocation({
+					commandId: `cmd_cf_location_${sequence}`,
+					commandDigest: `digest_cf_location_${sequence}`,
+					previous,
+					location,
+					receipt: { receiptId: `rcpt_cf_location_${sequence}` },
+					result: { outcome: "committed" },
+				});
+			};
+			await store.runTransaction(poolId, (transaction) =>
+				commit(transaction, null, created));
+			await store.runTransaction(poolId, (transaction) =>
+				commit(transaction, created, renamed));
+			await expect(
+				store.runTransaction(poolId, (transaction) =>
+					commit(transaction, created, locationAt("2", "Stale Guard"))),
+			).rejects.toThrow("Location update lost its target row.");
+			const stored = await store.runTransaction(poolId, (transaction) =>
+				transaction.getLocation("location_guard"));
+			expect(stored.name).toBe("Guard Annex");
+			expect(stored.version).toBe("2");
+
+			let retained;
+			await expect(
+				store.runTransaction(poolId, (transaction) => {
+					retained = transaction;
+					throw new Error("force rollback");
+				}),
+			).rejects.toThrow("force rollback");
+			expect(() =>
+				retained.storeCommandResult({
+					commandId: "cmd_cf_after_rollback",
+					commandDigest: "digest_cf_after_rollback",
+					result: { outcome: "committed" },
+				})).toThrow("Inventory transaction is closed.");
+			expect(await store.readCommand("cmd_cf_after_rollback")).toBeNull();
+		});
+	});
 });

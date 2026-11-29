@@ -919,4 +919,71 @@ describe("stock transfer Cloudflare parity", () => {
 			})).rejects.toThrow("Stored stock transfer references a missing location.");
 		});
 	});
+
+	it("does not repeat an open transfer edited past the cursor", async ({
+		expect,
+	}) => {
+		const poolId = "pool_stock_transfer_moved_past_cursor";
+		const stub = env.INVENTORY_POOLS.getByName(poolId);
+		await runInDurableObject(stub, async (_instance, state) => {
+			const store = createCloudflareSqliteInventoryStore({
+				storage: state.storage,
+				poolId,
+			});
+			for (const record of [
+				transferListLocation(poolId, "location_north", "North"),
+				transferListLocation(poolId, "location_south", "South"),
+			]) {
+				insertTransferListLocation(state.storage, record);
+			}
+			const moved = transferListRecord(poolId, {
+				transferId: "transfer_cf_moved",
+				status: "created",
+				updatedAt: "2026-08-25T09:00:00.000Z",
+				expectedDispatchDate: "2026-09-01",
+			});
+			insertTransferListRecord(state.storage, moved);
+			insertTransferListRecord(
+				state.storage,
+				transferListRecord(poolId, {
+					transferId: "transfer_cf_steady",
+					status: "created",
+					updatedAt: "2026-08-25T09:00:00.000Z",
+					expectedDispatchDate: "2026-09-02",
+				}),
+			);
+			const read = createReadStockTransferList({ store });
+			const query = {
+				poolId,
+				view: "open",
+				scope: { kind: "all_locations" },
+				limit: 1,
+			};
+			const first = await read(query);
+			expect(first.transfers.map(({ transferId }) => transferId)).toEqual([
+				"transfer_cf_moved",
+			]);
+			state.storage.sql.exec(
+				`UPDATE inventory_transfers
+				 SET version = 2, transfer_json = ?
+				 WHERE pool_id = ? AND transfer_id = 'transfer_cf_moved'`,
+				JSON.stringify({
+					...moved,
+					expectedDispatchDate: "2026-09-10",
+					updatedAt: "2026-08-26T09:00:00.000Z",
+					version: "2",
+				}),
+				poolId,
+			).toArray();
+			const seen = ["transfer_cf_moved"];
+			let cursor = first.next;
+			for (let page = 0; page < 4 && cursor !== null; page += 1) {
+				const result = await read({ ...query, cursor });
+				seen.push(...result.transfers.map(({ transferId }) => transferId));
+				cursor = result.next;
+			}
+			expect(cursor).toBeNull();
+			expect(seen).toEqual(["transfer_cf_moved", "transfer_cf_steady"]);
+		});
+	});
 });
