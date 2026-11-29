@@ -205,6 +205,29 @@ test("location move: rejects non-positive quantity", async () => {
 	assert.equal(stored, null, "Should not create intent on negative quantity");
 });
 
+test("location move: reject quantities the service cannot read, then allow a corrected preview", async () => {
+	const calls = [];
+	const ctx = createTestCtx({ fetchHandler: defaultFetchHandler(calls) });
+	const submit = quantity_value => plugin.routes.admin.handler({
+		input: {
+			type: "form_submit",
+			action_id: "preview_location_move",
+			values: { from_location_id: "loc_main", to_location_id: "loc_front", sku_id: "sku_hat_1", quantity_value },
+		},
+		user: { id: ADMIN_A },
+	}, ctx);
+
+	for (const value of ["1e0", "Infinity", "+2", "0.00"]) {
+		const response = await submit(value);
+		assert.match(JSON.stringify(response), /Invalid quantity.*Back to Inventory/);
+		assert.equal(await ctx.kv.get("state:location-move-intent"), null);
+	}
+	assert.deepEqual(calls, [], "validation needs no ledger calls");
+	const corrected = await submit(" 0.50 ");
+	assert.match(JSON.stringify(corrected), /Confirm location move/);
+	assert.equal((await ctx.kv.get("state:location-move-intent")).quantity.value, "0.50");
+});
+
 test("location move: full flow through create -> dispatch -> receive whole transfer", async () => {
 	const calls = [];
 	const ctx = createTestCtx({ fetchHandler: defaultFetchHandler(calls) });
