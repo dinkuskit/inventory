@@ -706,3 +706,51 @@ test("an open transfer edited past the cursor does not repeat on later pages", a
 		"transfer_moved",
 	]);
 });
+
+test("continuation fails closed on a transfer with a missing updatedAt instead of skipping it", async (t) => {
+	const filePath = await databasePath(t, "missing-updated-at");
+	const corrupt = {
+		...transfer({
+			transferId: "transfer_paged_c",
+			status: "created",
+			expectedDispatchDate: "2026-09-03",
+		}),
+		updatedAt: null,
+	};
+	await seedDatabase(filePath, {
+		locations: activeLocations(),
+		transfers: [
+			transfer({
+				transferId: "transfer_paged_a",
+				status: "created",
+				updatedAt: "2026-08-25T09:00:00.000Z",
+				expectedDispatchDate: "2026-09-01",
+			}),
+			transfer({
+				transferId: "transfer_paged_b",
+				status: "created",
+				updatedAt: "2026-08-25T09:00:00.000Z",
+				expectedDispatchDate: "2026-09-02",
+			}),
+			corrupt,
+		],
+	});
+	const store = createLocalSqliteTestStore({ filePath });
+	t.after(() => store.close());
+	const read = createReadStockTransferList({ store });
+	const query = {
+		poolId: "pool_alpha",
+		view: "open",
+		scope: { kind: "all_locations" },
+		limit: 1,
+	};
+	const first = await read(query);
+	assert.deepEqual(first.transfers.map(({ transferId }) => transferId), [
+		"transfer_paged_a",
+	]);
+	assert.equal(typeof first.next, "string");
+	await assert.rejects(
+		() => read({ ...query, cursor: first.next }),
+		/position is invalid/u,
+	);
+});

@@ -103,9 +103,16 @@ Keyset paging prevents ordinary offset drift and gives deterministic
 continuation for unchanged records. Continuation pages only include rows at
 or before the snapshot watermark and never repeat the cursor's own transfer,
 so an Open row edited after paging starts — including one whose mutable
-expected date moves past the cursor — cannot reappear on a later page. Such
-an edited row is simply absent from the in-flight paging session and appears
-in its new position on a fresh first-page read.
+expected date moves past the cursor — normally does not reappear on a later
+page. Such an edited row is simply absent from the in-flight paging session
+and appears in its new position on a fresh first-page read.
+
+The watermark is a best-effort snapshot boundary, not an unconditional
+no-repeat guarantee. `updatedAt` values come from wall-clock `Date`
+timestamps and are not strictly monotonic: an edit made in the same
+millisecond as the watermark, or after a backward clock adjustment, can
+keep an edited row at or before the watermark, so that row may still appear
+on a later page in its new position.
 
 ## Storage and schema
 

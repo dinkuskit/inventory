@@ -986,4 +986,64 @@ describe("stock transfer Cloudflare parity", () => {
 			expect(seen).toEqual(["transfer_cf_moved", "transfer_cf_steady"]);
 		});
 	});
+
+	it("fails closed on continuation for a transfer with a missing updatedAt instead of skipping it", async ({
+		expect,
+	}) => {
+		const poolId = "pool_stock_transfer_missing_updated_at";
+		const stub = env.INVENTORY_POOLS.getByName(poolId);
+		await runInDurableObject(stub, async (_instance, state) => {
+			const store = createCloudflareSqliteInventoryStore({
+				storage: state.storage,
+				poolId,
+			});
+			for (const record of [
+				transferListLocation(poolId, "location_north", "North"),
+				transferListLocation(poolId, "location_south", "South"),
+			]) {
+				insertTransferListLocation(state.storage, record);
+			}
+			insertTransferListRecord(
+				state.storage,
+				transferListRecord(poolId, {
+					transferId: "transfer_cf_paged_a",
+					status: "created",
+					updatedAt: "2026-08-25T09:00:00.000Z",
+					expectedDispatchDate: "2026-09-01",
+				}),
+			);
+			insertTransferListRecord(
+				state.storage,
+				transferListRecord(poolId, {
+					transferId: "transfer_cf_paged_b",
+					status: "created",
+					updatedAt: "2026-08-25T09:00:00.000Z",
+					expectedDispatchDate: "2026-09-02",
+				}),
+			);
+			insertTransferListRecord(state.storage, {
+				...transferListRecord(poolId, {
+					transferId: "transfer_cf_paged_c",
+					status: "created",
+					expectedDispatchDate: "2026-09-03",
+				}),
+				updatedAt: null,
+			});
+			const read = createReadStockTransferList({ store });
+			const query = {
+				poolId,
+				view: "open",
+				scope: { kind: "all_locations" },
+				limit: 1,
+			};
+			const first = await read(query);
+			expect(first.transfers.map(({ transferId }) => transferId)).toEqual([
+				"transfer_cf_paged_a",
+			]);
+			expect(typeof first.next).toBe("string");
+			await expect(read({ ...query, cursor: first.next })).rejects.toThrow(
+				"Stored stock-transfer list position is invalid.",
+			);
+		});
+	});
 });

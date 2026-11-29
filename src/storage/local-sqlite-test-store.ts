@@ -1286,7 +1286,7 @@ export class LocalSqliteTestInventoryStore implements InventoryStore {
 		];
 		if (query.after !== undefined) {
 			clauses.push(
-				"transfer_row.transfer_updated_at <= ?",
+				"(transfer_row.transfer_updated_at IS NULL OR transfer_row.transfer_updated_at = '' OR transfer_row.transfer_updated_at <= ?)",
 				"transfer_row.transfer_id <> ?",
 			);
 			bindings.push(snapshotUpdatedAt, query.after.transferId);
