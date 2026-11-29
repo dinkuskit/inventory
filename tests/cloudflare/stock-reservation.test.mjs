@@ -633,3 +633,23 @@ describe("stock reservation Cloudflare parity", () => {
 		});
 	});
 });
+
+describe("order-line reservation precedence", () => {
+ it("prefers live holds and falls back to history only without a live hold", async ({ expect }) => {
+  const poolId = "pool_live_precedence";
+  await runInDurableObject(env.INVENTORY_POOLS.getByName(poolId), async (_instance, state) => {
+   const store = createCloudflareSqliteInventoryStore({ storage: state.storage, poolId });
+   for (const status of ["not_shipped", "partially_packed"]) {
+    const key = `order-line-${status}`;
+    for (const [id, lifecycle] of [["a_history", "canceled"], ["b_history", "packed"], ["c_history", "delivered"], ["z_live", status]]) {
+     state.storage.sql.exec(`INSERT INTO inventory_reservations (pool_id, reservation_id, order_line_key, status, version, reservation_json) VALUES (?, ?, ?, ?, 1, ?)`, poolId, `${key}-${id}`, key, lifecycle, JSON.stringify({ reservationId: `${key}-${id}`, status: lifecycle })).toArray();
+    }
+    const found = await store.runTransaction(poolId, tx => tx.getReservationByOrderLineKey(key));
+    expect(found.reservationId).toBe(`${key}-z_live`);
+    state.storage.sql.exec("DELETE FROM inventory_reservations WHERE reservation_id = ?", `${key}-z_live`).toArray();
+    const historical = await store.runTransaction(poolId, tx => tx.getReservationByOrderLineKey(key));
+    expect(historical.reservationId).toBe(`${key}-a_history`);
+   }
+  });
+ });
+});

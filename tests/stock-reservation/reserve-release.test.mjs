@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { DatabaseSync } from "node:sqlite";
 
 import {
 	createExecuteStockTransferCommand,
@@ -354,4 +355,24 @@ test("outgoing transfer commitments reduce reservable stock", async (t) => {
 	);
 	assert.equal(result.outcome, "rejected");
 	assert.equal(result.code, "insufficient_available");
+});
+
+// Historical IDs sort before the live hold: lookup must prefer lifecycle, not ID.
+test("order-line lookup prefers live holds over historical reservations", async (t) => {
+ const filePath = await databasePath(t, "live-precedence");
+ const store = createLocalSqliteTestStore({ filePath });
+ t.after(() => store.close());
+ const db = new DatabaseSync(filePath);
+ t.after(() => db.close());
+ for (const status of ["not_shipped", "partially_packed"]) {
+  const key = `order-line-${status}`;
+  for (const [id, state] of [["a_history", "canceled"], ["b_history", "packed"], ["c_history", "delivered"], ["z_live", status]]) {
+   db.prepare(`INSERT INTO inventory_reservations (pool_id, reservation_id, order_line_key, status, version, reservation_json) VALUES (?, ?, ?, ?, 1, ?)`).run("pool_test", `${key}-${id}`, key, state, JSON.stringify({ reservationId: `${key}-${id}`, status: state }));
+  }
+  const found = await store.runTransaction("pool_test", tx => tx.getReservationByOrderLineKey(key));
+  assert.equal(found.reservationId, `${key}-z_live`);
+  db.prepare("DELETE FROM inventory_reservations WHERE reservation_id = ?").run(`${key}-z_live`);
+  const historical = await store.runTransaction("pool_test", tx => tx.getReservationByOrderLineKey(key));
+  assert.equal(historical.reservationId, `${key}-a_history`);
+ }
 });

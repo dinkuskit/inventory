@@ -371,7 +371,9 @@ class CloudflareSqliteInventoryTransaction implements InventoryTransaction {
 				this.#storage,
 				`SELECT reservation_json
 				 FROM inventory_reservations
-				 WHERE pool_id = ? AND order_line_key = ? ORDER BY reservation_id LIMIT 1`,
+				 WHERE pool_id = ? AND order_line_key = ?
+				 ORDER BY CASE WHEN status IN ('not_shipped', 'partially_packed') THEN 0 ELSE 1 END,
+				          reservation_id LIMIT 1`,
 				this.#poolId,
 				orderLineKey,
 			),
