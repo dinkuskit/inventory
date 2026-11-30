@@ -37,12 +37,13 @@ import {
 	type ConfirmOpeningBalanceExecution,
 	type PreviewOpeningBalanceExecution,
 } from "../application/preview-confirm-opening-balance.ts";
-import type {
-	CommandPrincipal,
-	OpeningBalancePreviewV1,
-	OpeningBalanceResult,
-	PreviewOpeningBalanceInputV1,
-	SetOpeningBalanceCommandV1,
+import {
+	InvalidOpeningBalanceCommandError,
+	type CommandPrincipal,
+	type OpeningBalancePreviewV1,
+	type OpeningBalanceResult,
+	type PreviewOpeningBalanceInputV1,
+	type SetOpeningBalanceCommandV1,
 } from "../domain/opening-balance.ts";
 import {
 	createRegisterManagedSku,
@@ -186,6 +187,9 @@ export class InventoryPool extends DurableObject<InventoryWorkerEnv> {
 			if (error instanceof StockAdjustmentPreviewError) {
 				return { ok: false, error: error.code, message: error.message };
 			}
+			if (error instanceof InvalidStockAdjustmentCommandError) {
+				return { ok: false, error: "invalid_command", message: error.message };
+			}
 			throw error;
 		}
 	}
@@ -217,6 +221,9 @@ export class InventoryPool extends DurableObject<InventoryWorkerEnv> {
 			})(confirmation, command, execution) };
 		} catch (error) {
 			if (error instanceof OpeningBalanceConfirmationError) return { ok: false, error: error.code, message: error.message };
+			if (error instanceof InvalidOpeningBalanceCommandError) {
+				return { ok: false, error: "invalid_command", message: error.message };
+			}
 			throw error;
 		}
 	}

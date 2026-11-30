@@ -349,7 +349,6 @@ export function createConfirmOpeningBalance(
 				}
 				if (
 					stored.poolId !== command.context.poolId ||
-					stored.actionDigest !== actionDigest ||
 					!principalMatches(stored.principalDigest, principalDigest)
 				) {
 					throw new OpeningBalanceConfirmationError(
@@ -376,6 +375,13 @@ export function createConfirmOpeningBalance(
 					return existing.commandDigest === commandDigest
 						? existing.result
 						: commandIdConflict(command.commandId);
+				}
+
+				if (stored.actionDigest !== actionDigest) {
+					throw new OpeningBalanceConfirmationError(
+						"confirmation_mismatch",
+						"The confirmation does not match this action and principal.",
+					);
 				}
 
 				if (
