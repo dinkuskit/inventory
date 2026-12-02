@@ -7,10 +7,12 @@ import { DatabaseSync } from "node:sqlite";
 
 import {
 	createExecuteStockTransferCommand,
+	createPackSomeStock,
 	createReadSkuLocationBalance,
 	createReleaseStock,
 	createReserveStock,
 	createSetOpeningBalance,
+	createUnpackStock,
 } from "../../src/index.ts";
 import { createLocalSqliteTestStore } from "../../src/storage/local-sqlite-test-store.ts";
 import { createFixtureLocation } from "../helpers/location-fixture.mjs";
@@ -355,6 +357,108 @@ test("outgoing transfer commitments reduce reservable stock", async (t) => {
 	);
 	assert.equal(result.outcome, "rejected");
 	assert.equal(result.code, "insufficient_available");
+});
+
+test("release rejects a partially packed reservation until its packed stock is unpacked", async (t) => {
+	const store = createLocalSqliteTestStore({
+		filePath: await databasePath(t, "partial-release"),
+	});
+	await seedHats(store);
+	let receipt = 0;
+	const nextReceipt = () => `rcpt_partial_${++receipt}`;
+	const reserve = createReserveStock({
+		store,
+		now: () => new Date("2026-09-25T12:00:00.000Z"),
+		createReservationId: () => "rsv_partial_001",
+		createReceiptId: nextReceipt,
+	});
+	assert.equal(
+		(await reserve(
+			reserveCommand({ commandId: "cmd_reserve_partial" }),
+			{ principal },
+		)).outcome,
+		"reserved",
+	);
+	const packedSome = await createPackSomeStock({
+		store,
+		now: () => new Date("2026-09-25T12:05:00.000Z"),
+		createReceiptId: nextReceipt,
+	})(
+		{
+			schema: "dinkuskit.inventory.command/v1",
+			commandId: "cmd_pack_some_partial",
+			type: "stock.pack_some",
+			context: { siteId: "site_test", poolId: "pool_test" },
+			payload: {
+				reservationId: "rsv_partial_001",
+				quantity: { value: "1", unit: "each" },
+			},
+			references: [],
+		},
+		{ principal },
+	);
+	assert.equal(packedSome.outcome, "packed_some");
+	assert.equal(packedSome.reservation.status, "partially_packed");
+
+	const release = createReleaseStock({
+		store,
+		now: () => new Date("2026-09-25T12:06:00.000Z"),
+		createReceiptId: nextReceipt,
+	});
+	const releaseCommandFor = (commandId) => ({
+		schema: "dinkuskit.inventory.command/v1",
+		commandId,
+		type: "stock.release",
+		context: { siteId: "site_test", poolId: "pool_test" },
+		payload: { reservationId: "rsv_partial_001" },
+		references: [],
+	});
+	const refused = await release(
+		releaseCommandFor("cmd_release_partial_refused"),
+		{ principal },
+	);
+	assert.equal(refused.outcome, "rejected");
+	assert.equal(refused.code, "reservation_already_packed");
+
+	const read = createReadSkuLocationBalance({ store });
+	const balanceOf = async () =>
+		(await read({
+			poolId: "pool_test",
+			locationId: "location_north",
+			skuId: "sku_hat",
+		})).balance;
+	const stranded = await balanceOf();
+	// The one packed hat stays out of on-hand and the two unpacked hats stay
+	// reserved: release stranded neither bucket.
+	assert.equal(stranded.onHand.value, "9");
+	assert.equal(stranded.reserved.value, "2");
+	assert.equal(stranded.available.value, "7");
+
+	const unpacked = await createUnpackStock({
+		store,
+		now: () => new Date("2026-09-25T12:07:00.000Z"),
+		createReceiptId: nextReceipt,
+	})(
+		{
+			schema: "dinkuskit.inventory.command/v1",
+			commandId: "cmd_unpack_partial",
+			type: "stock.unpack",
+			context: { siteId: "site_test", poolId: "pool_test" },
+			payload: { reservationId: "rsv_partial_001" },
+			references: [],
+		},
+		{ principal },
+	);
+	assert.equal(unpacked.outcome, "unpacked");
+	const released = await release(
+		releaseCommandFor("cmd_release_partial_after_unpack"),
+		{ principal },
+	);
+	assert.equal(released.outcome, "released");
+	const restored = await balanceOf();
+	assert.equal(restored.onHand.value, "10");
+	assert.equal(restored.reserved.value, "0");
+	assert.equal(restored.available.value, "10");
 });
 
 // Historical IDs sort before the live hold: lookup must prefer lifecycle, not ID.
