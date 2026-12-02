@@ -12,7 +12,7 @@ const start = "2026-11-29T23:59:00Z";
 const nextDay = "2026-11-30T00:06:00Z";
 const sameDay = "2026-11-29T23:59:30Z";
 const intentKey = "state:location-move-intent";
-const skuId = "inventory_fleece_medium";
+const skuId = "inventory_sample_medium";
 const destination = "location_demo_pickup";
 const site = "https://shop.example.test";
 const qty = value => ({ value: String(value), unit: "each" });
@@ -45,7 +45,7 @@ async function fixture(lane) {
 	const connect = await handle(new Request("https://inventory.dinkuskit.invalid/v1/connect", {
 		method: "POST",
 		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify({ type: "create", requestId: "fixture_setup", locationName: "Backroad Bum stockroom" }),
+		body: JSON.stringify({ type: "create", requestId: "fixture_setup", locationName: "Main stockroom" }),
 	}));
 	const { operation } = await connect.json();
 	expect(operation?.status).toBe("ready");
@@ -54,7 +54,7 @@ async function fixture(lane) {
 	await runInDurableObject(pool, async (_, state) => {
 		const store = createCloudflareSqliteInventoryStore({ storage: state.storage, poolId });
 		await createFixtureLocation(store, { poolId, locationId: destination, name: "Pickup shelf" });
-		await createFixtureManagedSku(store, { poolId, skuId, sku: "BRB-FLEECE-M", displayName: "Last Light Fleece — M" });
+		await createFixtureManagedSku(store, { poolId, skuId, sku: "SAMPLE-M", displayName: "Sample item — M" });
 		const opened = await createSetOpeningBalance({
 			store, now: () => new Date("2026-11-29T22:00:00Z"), createReceiptId: () => "receipt_opening",
 		})({
