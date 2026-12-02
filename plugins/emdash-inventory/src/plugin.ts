@@ -1043,8 +1043,13 @@ async function handleAdmin(routeCtx: { input: unknown; user?: { id?: string } },
 
 			if (!fromId || !toId || !skuVal || !qtyVal) return notice("Invalid move parameters", "All fields are required.");
 			if (fromId === toId) return notice("Locations must be distinct", "Locations must differ.");
-			const numQty = Number(qtyVal);
-			if (isNaN(numQty) || numQty <= 0) return notice("Invalid quantity", "Quantity must be positive.");
+			// The transfer service accepts exact decimal strings, not JavaScript numbers.
+			if (!/^\d+(?:\.\d+)?$/u.test(qtyVal) || !/[1-9]/u.test(qtyVal)) {
+				return page([
+					{ type: "banner", variant: "alert", title: "Invalid quantity", description: "Enter a number greater than zero in decimal form, such as 2 or 0.5." },
+					button("refresh", "Back to Inventory"),
+				]);
+			}
 
 			const locationsData = locationsSchema.parse(await api(ctx, stored.session.token, stored.session.siteId, "/v1/locations"));
 			const fromLoc = locationsData.locations.find(l => l.locationId === fromId);
