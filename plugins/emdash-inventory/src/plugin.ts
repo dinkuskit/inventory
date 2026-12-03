@@ -199,6 +199,9 @@ const openingIntentSchema = z.discriminatedUnion("status", [
 ]);
 type OpeningIntent = z.infer<typeof openingIntentSchema>;
 
+// Match the hosted /v1/skus/register text bounds before storing a command.
+const registrationField = z.string().check(z.trim(), z.minLength(1), z.maxLength(200));
+const registrationFields = z.object({ sku: registrationField, displayNameIfNew: registrationField });
 const registrationBaseSchema = z.object({ initiatingAdminId: id, commandId: id });
 const registrationResultBaseSchema = z.object({ schema: z.optional(z.literal("dinkuskit.inventory.command-result/v1")), commandId: id });
 const registrationResultSchema = z.discriminatedUnion("outcome", [
@@ -206,7 +209,8 @@ const registrationResultSchema = z.discriminatedUnion("outcome", [
  z.extend(registrationResultBaseSchema, { outcome: z.literal("rejected"), code: z.string(), message: z.optional(z.string()) }),
 ]);
 const registrationIntentSchema = z.discriminatedUnion("status", [
- z.strictObject({ ...registrationBaseSchema.shape, status: z.literal("pending"), sku: z.string(), displayNameIfNew: z.string() }),
+ // A form from an older build may have omitted an untouched input. Read it for recovery only.
+ z.strictObject({ ...registrationBaseSchema.shape, status: z.literal("pending"), sku: z.optional(z.string()), displayNameIfNew: z.optional(z.string()) }),
  z.strictObject({ ...registrationBaseSchema.shape, status: z.literal("committed"), inventorySku: managedSkuIdentitySchema }),
  z.strictObject({ ...registrationBaseSchema.shape, status: z.literal("rejected"), code: z.string(), message: z.optional(z.string()) }),
 ]);
@@ -273,6 +277,14 @@ const terminalPage = (title: string, desc: string, clearAction: string, cmdId: s
 ]);
 const selectField = (action_id: string, label: string, options: any[], initial_value?: string) => ({ type: "select" as const, action_id, label, options, initial_value });
 const textField = (action_id: string, label: string) => ({ type: "text_input" as const, action_id, label });
+const registrationForm = (sku?: string, displayName?: string): Block => ({
+	type: "form", block_id: "register-sku",
+	fields: [
+		{ ...textField("sku", "Visible Commerce SKU"), initial_value: sku },
+		{ ...textField("display_name", "Display name"), initial_value: displayName },
+	],
+	submit: { label: "Register SKU for Inventory", action_id: "register_sku" },
+});
 
 const page = (blocks: Block[]): BlockResponse => ({ blocks: [{ type: "header", text: "Inventory" }, ...blocks] });
 const notice = (title: string, description: string) => page([{ type: "banner", variant: "alert", title, description }]);
@@ -584,6 +596,7 @@ async function executeRegistration(
 	const parsed = registrationIntentSchema.safeParse(record.value);
 	if (!parsed.success || parsed.data.status !== "pending" || parsed.data.commandId !== targetCommandId) return render(ctx, adminId);
 	requireOriginatingAdministrator(parsed.data.initiatingAdminId, adminId);
+	if (!registrationFields.safeParse(parsed.data).success) return render(ctx, adminId);
 	let response: Response;
 	let body: unknown;
 	try {
@@ -737,6 +750,10 @@ async function render(ctx: PluginContext, adminId: string): Promise<BlockRespons
 		if (!registrationParsed.success) return notice("SKU registration requires its originating administrator", "The saved request is invalid. Contact support.");
 		const registration = registrationParsed.data;
 		if (registration.initiatingAdminId !== adminId) return notice("SKU registration belongs to another administrator", "The originating administrator must resolve this request.");
+		if (registration.status === "pending" && !registrationFields.safeParse(registration).success) return terminalPage(
+			"SKU registration needs correction", "These SKU details could not be registered. Go back to Inventory and enter a SKU and display name, each no longer than 200 characters.",
+			"clear_registration_result", registration.commandId, true,
+		);
 		if (registration.status === "pending") return page([
 			{ type: "banner", variant: "alert", title: "SKU registration outcome unknown / pending", description: `Command ${registration.commandId} has an unconfirmed outcome. Retry safely.` },
 			button("retry_registration", "Retry SKU registration", registration.commandId),
@@ -932,7 +949,7 @@ twoButtons("confirm_opening_balance", "Confirm initial stock", opening.command.c
 	const blocks: Block[] = [
 		{ type: "banner", title: "Inventory connected", description: "Your Inventory operation is ready." },
 		{ type: "section", text: `Active stock locations: ${locations.locations.map(l => l.name).join(", ")}` },
-		{ type: "form", block_id: "register-sku", fields: [textField("sku", "Visible Commerce SKU"), textField("display_name", "Display name")], submit: { label: "Register SKU for Inventory", action_id: "register_sku" } },
+		registrationForm(),
 	];
 
 	if (skuOptions.length > 0) blocks.push({
@@ -1089,12 +1106,22 @@ async function handleAdmin(routeCtx: { input: unknown; user?: { id?: string } },
 				requireOriginatingAdministrator(prior.data.initiatingAdminId, adminId);
 				return notice("SKU registration pending", "Retry or resolve the existing registration before replacing it.");
 			}
+			const sku = registrationField.safeParse(interaction.values?.sku);
+			const displayName = registrationField.safeParse(interaction.values?.display_name);
+			if (!sku.success || !displayName.success) {
+				const labels = !sku.success && !displayName.success ? "Visible Commerce SKU and Display name" : !sku.success ? "Visible Commerce SKU" : "Display name";
+				return page([
+					{ type: "banner", variant: "alert", title: "Check the SKU details", description: `Use 1 to 200 characters for ${labels}.` },
+					registrationForm(sku.data, displayName.data),
+					button("refresh", "Back to Inventory"),
+				]);
+			}
 			const pending: RegistrationIntent = {
 				status: "pending",
 				initiatingAdminId: adminId,
 				commandId: crypto.randomUUID(),
-				sku: interaction.values.sku,
-				displayNameIfNew: interaction.values.display_name,
+				sku: sku.data,
+				displayNameIfNew: displayName.data,
 			};
 			const saved = await ctx.kv.compareAndSet(SKU_REG_KEY, null, pending);
 			if (!saved.applied) return render(ctx, adminId);
@@ -1241,7 +1268,18 @@ async function handleAdmin(routeCtx: { input: unknown; user?: { id?: string } },
 			if (a === "cancel_opening_balance") { await clearIntentIfMatching(ctx, OPEN_KEY, adminId, v, ["preview"]); return render(ctx, adminId); }
 			if (a === "clear_opening_balance_result") { await clearIntentIfMatching(ctx, OPEN_KEY, adminId, v, ["committed", "rejected"]); return render(ctx, adminId); }
 			if (a === "retry_registration") return await withToken((t, siteId) => typeof v === "string" ? executeRegistration(ctx, adminId, t, siteId, v) : render(ctx, adminId));
-			if (a === "clear_registration_result") { await clearIntentIfMatching(ctx, SKU_REG_KEY, adminId, v, ["committed", "rejected"]); return render(ctx, adminId); }
+			if (a === "clear_registration_result") {
+				const record = await ctx.kv.getVersioned<unknown>(SKU_REG_KEY);
+				const parsed = registrationIntentSchema.safeParse(record?.value);
+				if (record && parsed.success && parsed.data.commandId === v) {
+					requireOriginatingAdministrator(parsed.data.initiatingAdminId, adminId);
+					// Missing fields were never sent by the older plugin; invalid text fails hosted admission.
+					if (parsed.data.status !== "pending" || !registrationFields.safeParse(parsed.data).success) {
+						await ctx.kv.compareAndDelete(SKU_REG_KEY, record.revision);
+					}
+				}
+				return render(ctx, adminId);
+			}
 			if (a === "confirm_location_move" || a === "retry_location_move") return await withToken((t, siteId) => executeLocationMoveConfirm(ctx, adminId, t, siteId, v));
 			if (a === "cancel_location_move") { await clearIntentIfMatching(ctx, LOC_MOVE_KEY, adminId, v, ["preview"]); return render(ctx, adminId); }
 			if (a === "clear_location_move_result") { await clearIntentIfMatching(ctx, LOC_MOVE_KEY, adminId, v, ["committed", "rejected"]); return render(ctx, adminId); }
