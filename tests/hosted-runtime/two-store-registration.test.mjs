@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
 import { createAccountAuthenticator } from "../../src/cloudflare/account-auth.ts";
 import { createHostedInventoryHandler } from "../../src/cloudflare/hosted-worker.ts";
+import { stockList, stockShow } from "../../src/cli/commands.mjs";
+import { CliError } from "../../src/cli/kernel.mjs";
 
 const origin = "https://inventory.invalid";
 const issuer = "https://accounts.inventory.invalid";
@@ -13,7 +15,20 @@ async function authority() {
  return async (subject, siteId) => {
   const token = await new SignJWT({ site_id: siteId, scope: "inventory:admin" }).setProtectedHeader({ alg: "ES256", kid: "synthetic-key" }).setIssuer(issuer).setAudience("inventory").setSubject(subject).setIssuedAt().setExpirationTime("5m").sign(keys.privateKey);
   const request = (path, body, extraHeaders = {}) => handler(new Request(origin + path, { method: body === undefined ? "GET" : "POST", headers: { Authorization: `Bearer ${token}`, "X-Inventory-Site": siteId, "Content-Type": "application/json", ...extraHeaders }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }));
-  return { request, siteId };
+  const cli = async (command, location, skuId) => {
+   const config = { endpoint: origin, site: siteId, location };
+   try {
+    return { code: 0, body: await command({
+     config: { resolve: (name) => config[name], source: () => "flag" },
+     env: { DINKUS_INVENTORY_TOKEN: token }, args: { "sku-id": skuId }, timeoutMs: 5000,
+     fetchImpl: (url, init) => handler(new Request(url, init)),
+    }) };
+   } catch (error) {
+    if (!(error instanceof CliError)) throw error;
+    return { code: error.exit, body: { error: { code: error.code } } };
+   }
+  };
+  return { request, siteId, cli };
  };
 }
 async function connect(shop, requestId = "connect") {
@@ -80,6 +95,40 @@ describe("signed-identity two-store onboarding on real SQLite Durable Objects", 
   expect((await alpha.request("/v1/skus", undefined, { "X-Inventory-Site": beta.siteId })).status).toBe(401);
   const altered = await alpha.request("/v1/skus/register", { commandId: "register", sku: "HAT-RED", displayNameIfNew: "Red Hat" });
   expect(altered.status).toBe(409); expect((await altered.json()).code).toBe("command_id_conflict");
+ });
+ it("lists newly registered stock at zero at the selected active location before the first count", async () => {
+  const customer = await authority();
+  const shop = await customer("customer_stock_count", "site_stock_count");
+  const operation = await connect(shop, "stock-count");
+  const location = operation.locationId;
+  const sku = (await register(shop, "register_count_sku")).inventorySku;
+
+  // The physical balance read and opening eligibility are not the merchant's logical stock view.
+  const raw = await (await shop.request(stockPath(sku, operation))).json();
+  expect(raw.balance.outcome).toBe("not_found");
+  const pg = await shop.cli(stockList);
+  expect(pg.code).toBe(0);
+  expect(pg.body.data.stock[0].onHand).toEqual({ value: "0", unit: "each" });
+
+  const listed = await shop.cli(stockList, location);
+  const shown = await shop.cli(stockShow, location, sku.inventorySkuId);
+  const unknown = await shop.cli(stockList, "loc_missing");
+  console.log("first-count stock proof", JSON.stringify({ raw: raw.balance.outcome, aggregateRows: pg.body.data.stock.length,
+   scopedRows: listed.body.data?.stock.length, scopedListCode: listed.code, scopedShowCode: shown.code,
+   shownQuantity: shown.body.data?.balance?.onHand, showHasHistory: shown.body.data?.balance?.hasStockHistory,
+   unknownLocationCode: unknown.code }));
+  expect(listed.code).toBe(0);
+  expect(listed.body.data.stock).toMatchObject([{ skuId: sku.inventorySkuId, locationId: operation.locationId, onHand: { value: "0", unit: "each" }, version: "0" }]);
+  expect(shown.code).toBe(0);
+  expect(shown.body.data.balance).toMatchObject({ onHand: { value: "0", unit: "each" }, version: "0", hasStockHistory: false });
+  expect(unknown.code).toBe(1);
+  expect(unknown.body.error.code).toBe("location_not_found");
+  expect((await (await shop.request("/v1/receipts")).json()).receipts.filter(r => r.type === "stock.opening_balance")).toHaveLength(0);
+
+  await opening(shop, operation, sku, "7", "first-count");
+  const after = await shop.cli(stockShow, location, sku.inventorySkuId);
+  expect(after.code).toBe(0);
+  expect(after.body.data.balance).toMatchObject({ onHand: { value: "7", unit: "each" }, version: "1", hasStockHistory: true });
  });
  it("defaults same-account new stores to separate pools and permits only deliberate authorized joining", async () => {
   const customer = await authority();

@@ -130,11 +130,43 @@ const stockRecord = (row) => [
 	["version", row.version ?? ""],
 ];
 
+async function requireActiveStockLocation(client, context, locationId) {
+	if (locationId === undefined) return;
+	const { locations = [] } = await client.locations();
+	if (!locations.some((location) => location.locationId === locationId && location.status === "active")) {
+		throw new CliError("location_not_found", `No active location ${locationId} in pool ${context.poolId}.`);
+	}
+}
+
+async function readDisplayStock(client, context, skuId, locationId) {
+	const response = await client.stock(skuId, locationId);
+	if (locationId === undefined || response.balance?.outcome !== "not_found") return response;
+
+	// A stored balance is not required for registered stock to appear. The eligibility read verifies the active
+	// location and SKU together and supplies the registered unit (or a balance if one now exists).
+	const initial = await client.openingEligibility(skuId, locationId);
+	const { key, sku, location } = initial;
+	if (key?.poolId !== context.poolId || key?.skuId !== skuId || key?.locationId !== locationId ||
+		sku?.inventorySkuId !== skuId || location?.status !== "active" || location?.locationId !== locationId) {
+		throw new CliError("invalid_response", "Stock eligibility did not match the requested SKU and location.", { exit: EXIT.contract });
+	}
+	if (initial.balance) return { balance: { ...response.balance, outcome: "found", balance: initial.balance } };
+	if (initial.balance !== null || initial.eligibility !== "eligible" || initial.hasStockHistory !== false || typeof sku.unit !== "string" || !sku.unit) {
+		throw new CliError("invalid_response", "Stock eligibility did not confirm an uncounted SKU.", { exit: EXIT.contract });
+	}
+	const zero = { value: "0", unit: sku.unit };
+	return { balance: { ...response.balance, outcome: "found", balance: {
+		...key, onHand: zero, reserved: zero, outgoingTransferCommitted: zero, available: zero, expected: zero, inTransit: zero,
+		version: "0", hasStockHistory: false,
+	} } };
+}
+
 export async function stockShow(ctx) {
 	const { client, context } = await readContext(ctx);
 	const skuId = ctx.args["sku-id"];
 	const locationId = ctx.config.resolve("location");
-	const response = await client.stock(skuId, locationId);
+	await requireActiveStockLocation(client, context, locationId);
+	const response = await readDisplayStock(client, context, skuId, locationId);
 	const rows = stockRows(skuId, response);
 	if (rows.length === 0) throw new CliError("stock_not_found", `No stock record for ${skuId}${locationId ? ` at ${locationId}` : ""}.`);
 	return { context: { ...context, locationId }, data: response.balance ?? response.stock, human: table(STOCK_HEADERS, rows.map(stockTableRow)), plain: rows.map(stockRecord) };
@@ -143,9 +175,10 @@ export async function stockShow(ctx) {
 export async function stockList(ctx) {
 	const { client, context } = await readContext(ctx);
 	const locationId = ctx.config.resolve("location");
+	await requireActiveStockLocation(client, context, locationId);
 	const { skus = [] } = await client.skus();
 	const rows = [];
-	for (const sku of skus) rows.push(...stockRows(sku.inventorySkuId, await client.stock(sku.inventorySkuId, locationId)));
+	for (const sku of skus) rows.push(...stockRows(sku.inventorySkuId, await readDisplayStock(client, context, sku.inventorySkuId, locationId)));
 	return { context: { ...context, locationId }, data: { stock: rows }, human: table(STOCK_HEADERS, rows.map(stockTableRow)), plain: rows.map(stockRecord) };
 }
 

@@ -98,7 +98,10 @@ dinkus-inventory commands resolve <command-id>
 - `skus list|show` reads Inventory SKU identity. Catalog creation and product
   merchandising remain outside this CLI slice.
 - `stock list|show` always includes resolved pool and location plus on-hand,
-  reserved, available, expected/in-transit facts, and balance version.
+  reserved, available, expected/in-transit facts, and balance version. At an
+  active location a registered SKU with no physical balance appears at zero
+  in its registered unit (version `0`); this does not create stock history.
+  An unknown or archived `--location` is an error, not an empty stock list.
 - `transfers list|show` exposes the staged `Created -> In transit -> Received`
   workflow.
 - `receipts list|show` reads the canonical receipt ledger. Filters may select
@@ -467,7 +470,7 @@ CLI kernels. Tests are in `tests/cli/` and run under `npm run test:node`.
 | `status` | Wired | `GET /v1/status` |
 | `locations list`, `locations show` | Wired | `GET /v1/locations` |
 | `skus list`, `skus show` | Wired | `GET /v1/skus` |
-| `stock show`, `stock list` | Wired | `GET /v1/stock` (list reads each managed SKU) |
+| `stock show`, `stock list` | Wired | `GET /v1/stock` (list reads each managed SKU); scoped reads verify `GET /v1/locations` and use `GET /v1/stock/opening/eligibility` if no balance is stored |
 | `stock set-initial` | Wired | `POST /v1/stock/opening/preview`, `GET /v1/stock/opening/eligibility`, `POST /v1/stock/opening/confirm` |
 | `stock adjust` | Wired | `POST /v1/stock/adjust/preview`, `GET /v1/stock`, `POST /v1/stock/adjust/confirm` |
 | `receipts list` | Wired | `GET /v1/receipts` |
