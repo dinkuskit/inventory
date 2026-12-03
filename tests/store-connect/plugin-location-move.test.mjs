@@ -521,3 +521,32 @@ test("location move: kernel rejection records rejected terminal state", async ()
 	assert.equal(rejected.status, "rejected");
 	assert.equal(rejected.code, "insufficient_available_stock");
 });
+
+for (const hasDraft of [false, true]) {
+	test(`location move: can dismiss a saved stock rejection ${hasDraft ? "whose destination is no longer available" : "from the previous build"}`, async () => {
+		const calls = [];
+		const fallback = defaultFetchHandler(calls);
+		const ctx = createTestCtx({ fetchHandler: async req => {
+			if (new URL(req.url).pathname === "/v1/locations") return Response.json({ locations: [mockLocations[0]] });
+			return fallback(req);
+		} });
+		const key = "state:location-move-intent";
+		const commandId = "move_rejected";
+		const saved = {
+			status: "rejected", initiatingAdminId: ADMIN_A, commandId, code: "insufficient_available",
+			message: "Not enough stock at origin",
+			...(hasDraft && { draft: {
+				originLocationId: "loc_main", destinationLocationId: "loc_front", skuId: "sku_hat_1", quantity: { value: "3", unit: "each" },
+			} }),
+		};
+		assert.equal((await ctx.kv.compareAndSet(key, null, saved)).applied, true);
+		const admin = input => plugin.routes.admin.handler({ input, user: { id: ADMIN_A } }, ctx);
+		const result = await admin({ type: "page_load", page: "/inventory" });
+		assert.equal(result.blocks.find(block => block.type === "banner")?.title, "Location move rejected");
+		assert.equal(result.blocks.some(block => block.type === "form"), false);
+		assert.deepEqual(await ctx.kv.get(key), saved);
+		await admin({ type: "block_action", action_id: "clear_location_move_result", value: commandId });
+		assert.equal(await ctx.kv.get(key), null);
+		assert.equal(calls.some(call => call.method === "POST"), false);
+	});
+}
