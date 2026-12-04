@@ -363,7 +363,11 @@ async function terminalResult(ctx, kind, record, response, replay) {
 		await closeRecord(ctx.env, record, { outcome: "refused", code: refusal });
 		throw new CliError(refusal, `The service refused ${kind} (${refusal}); nothing was committed.`, { exit: response.status === 400 ? EXIT.failure : EXIT.blocked, details: { context, document: { commandId: record.commandId } } });
 	}
-	return unknownResult(record, response.json === undefined ? "malformed_response" : `http_${response.status}`, response.json === undefined ? EXIT.contract : EXIT.unavailable);
+	const pending = unknownResult(record, response.json === undefined ? "malformed_response" : `http_${response.status}`, response.json === undefined ? EXIT.contract : EXIT.unavailable);
+	if (replay && response.status === 409 && refusal === "inventory_not_ready") {
+		pending.notes.unshift("Inventory is not ready for the account and site used for this retry. Check that you are using the original account's access token and that the site is connected to Inventory.");
+	}
+	return pending;
 }
 
 function unknownResult(record, reason, exit = EXIT.unavailable) {
