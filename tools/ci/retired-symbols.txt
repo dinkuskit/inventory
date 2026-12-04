@@ -1,2 +1,0 @@
-clawsweeper-comment-trigger.yml
-clawsweeper-native-canary.yml
