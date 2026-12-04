@@ -141,7 +141,7 @@ function transferListLocationFrom(
 	};
 }
 
-function storedStockTransferListRowFrom(row: DatabaseRow) {
+function storedStockTransferListRowFrom(row: DatabaseRow, snapshotUpdatedAt: string) {
 	const transfer = stockTransferFrom(row);
 	if (transfer === null) {
 		throw new Error("Stored stock-transfer list row is missing its transfer.");
@@ -157,7 +157,8 @@ function storedStockTransferListRowFrom(row: DatabaseRow) {
 		row.sort_date.length === 0 ||
 		typeof row.transfer_updated_at !== "string" ||
 		row.transfer_updated_at.length === 0 ||
-		String(row.transfer_id) !== transfer.transferId
+		String(row.transfer_id) !== transfer.transferId ||
+		snapshotUpdatedAt.length === 0
 	) {
 		throw new Error("Stored stock-transfer list position is invalid.");
 	}
@@ -169,6 +170,7 @@ function storedStockTransferListRowFrom(row: DatabaseRow) {
 			sortDate: row.sort_date,
 			updatedAt: row.transfer_updated_at,
 			transferId: transfer.transferId,
+			snapshotUpdatedAt,
 		},
 	};
 }
@@ -234,12 +236,24 @@ function activeLocationBalanceSnapshotFrom(
 }
 
 class SqliteInventoryTransaction implements InventoryTransaction {
-	readonly #database: DatabaseSync;
+	readonly #backingDatabase: DatabaseSync;
 	readonly #poolId: string;
+	#closed = false;
 
 	constructor(database: DatabaseSync, poolId: string) {
-		this.#database = database;
+		this.#backingDatabase = database;
 		this.#poolId = poolId;
+	}
+
+	get #database(): DatabaseSync {
+		if (this.#closed) {
+			throw new Error("Inventory transaction is closed.");
+		}
+		return this.#backingDatabase;
+	}
+
+	close(): void {
+		this.#closed = true;
 	}
 
 	#assertPool(key: SkuLocationKey): void {
@@ -359,6 +373,26 @@ class SqliteInventoryTransaction implements InventoryTransaction {
 					`SELECT reservation_json
 					 FROM inventory_reservations
 					 WHERE pool_id = ? AND order_line_key = ? AND status IN ('not_shipped', 'partially_packed')`,
+				)
+				.get(this.#poolId, orderLineKey) as DatabaseRow | undefined,
+		);
+	}
+	getReservationByOrderLineKey(
+		orderLineKey: string,
+	): ReservationRecord | null {
+		return reservationFrom(
+			this.#database
+				.prepare(
+					`SELECT reservation_json
+					 FROM inventory_reservations
+					 WHERE pool_id = ? AND order_line_key = ?
+				 ORDER BY CASE
+				            WHEN status IN ('not_shipped', 'partially_packed') THEN 0
+				            WHEN status IN ('packed', 'delivered') THEN 1
+				            ELSE 2 END,
+				          json_extract(reservation_json, '$.createdAt') DESC,
+				          json_extract(reservation_json, '$.updatedAt') DESC,
+				          reservation_id LIMIT 1`,
 				)
 				.get(this.#poolId, orderLineKey) as DatabaseRow | undefined,
 		);
@@ -682,7 +716,7 @@ class SqliteInventoryTransaction implements InventoryTransaction {
 					`UPDATE inventory_locations
 					 SET name = ?, name_key = ?, status = ?, version = ?,
 					     updated_at = ?, archived_at = ?
-					 WHERE pool_id = ? AND location_id = ?`,
+					 WHERE pool_id = ? AND location_id = ? AND version = ?`,
 				)
 				.run(
 					input.location.name,
@@ -693,6 +727,7 @@ class SqliteInventoryTransaction implements InventoryTransaction {
 					input.location.archivedAt,
 					input.location.poolId,
 					input.location.locationId,
+					Number(input.previous.version),
 				);
 			if (Number(updated.changes) !== 1) {
 				throw new Error("Location update lost its target row.");
@@ -1145,11 +1180,10 @@ export class LocalSqliteTestInventoryStore implements InventoryStore {
 		operation: (transaction: InventoryTransaction) => T,
 	): Promise<T> {
 		const database = this.#openDatabase();
+		const transaction = new SqliteInventoryTransaction(database, poolId);
 		database.exec("BEGIN IMMEDIATE");
 		try {
-			const value = operation(
-				new SqliteInventoryTransaction(database, poolId),
-			);
+			const value = operation(transaction);
 			if (value instanceof Promise) {
 				throw new TypeError(
 					"Local SQLite transaction callbacks must be synchronous.",
@@ -1160,6 +1194,8 @@ export class LocalSqliteTestInventoryStore implements InventoryStore {
 		} catch (error) {
 			database.exec("ROLLBACK");
 			throw error;
+		} finally {
+			transaction.close();
 		}
 	}
 
@@ -1246,6 +1282,15 @@ export class LocalSqliteTestInventoryStore implements InventoryStore {
 		const statuses = query.view === "open"
 			? ["created", "in_transit"]
 			: ["received", "canceled"];
+		const snapshotRow = query.after === undefined
+			? database.prepare(
+				`SELECT MAX(json_extract(transfer_json, '$.updatedAt')) AS snapshot_updated_at
+				 FROM inventory_transfers
+				 WHERE pool_id = ? AND status IN (?, ?)`,
+			).get(query.poolId, ...statuses) as DatabaseRow | undefined
+			: undefined;
+		const snapshotUpdatedAt = query.after?.snapshotUpdatedAt ??
+			String(snapshotRow?.snapshot_updated_at ?? "");
 		const clauses = query.locationId === undefined
 			? [
 					`(origin.location_id IS NULL OR destination.location_id IS NULL OR
@@ -1260,6 +1305,11 @@ export class LocalSqliteTestInventoryStore implements InventoryStore {
 				: [query.locationId, query.locationId]),
 		];
 		if (query.after !== undefined) {
+			clauses.push(
+				"(transfer_row.transfer_updated_at IS NULL OR transfer_row.transfer_updated_at = '' OR transfer_row.transfer_updated_at <= ?)",
+				"transfer_row.transfer_id <> ?",
+			);
+			bindings.push(snapshotUpdatedAt, query.after.transferId);
 			const primaryOperator = query.view === "open" ? ">" : "<";
 			clauses.push(
 				`(
@@ -1339,8 +1389,8 @@ export class LocalSqliteTestInventoryStore implements InventoryStore {
 		bindings.splice(3, 0, query.poolId, query.poolId);
 		return {
 			selectedLocation,
-			rows: (rows.all(...bindings) as DatabaseRow[]).map(
-				storedStockTransferListRowFrom,
+			rows: (rows.all(...bindings) as DatabaseRow[]).map((row) =>
+				storedStockTransferListRowFrom(row, snapshotUpdatedAt),
 			),
 		};
 	}

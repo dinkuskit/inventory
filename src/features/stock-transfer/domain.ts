@@ -24,7 +24,7 @@ export const STOCK_TRANSFER_LIST_DEFAULT_LIMIT = 50;
 export const STOCK_TRANSFER_LIST_MAX_LIMIT = 100;
 
 const STOCK_TRANSFER_LIST_CURSOR_SCHEMA =
-	"dinkuskit.inventory.stock-transfer-list-cursor/v1" as const;
+	"dinkuskit.inventory.stock-transfer-list-cursor/v2" as const;
 
 export type StockTransferLine = Readonly<{
 	skuId: string;
@@ -308,6 +308,7 @@ export type StockTransferLineStock = Readonly<{
 }>;
 
 export type StockTransferRejectionCode =
+	| "insufficient_available"
 	| "command_id_conflict"
 	| "transfer_not_found"
 	| "transfer_not_created"
@@ -825,6 +826,7 @@ export type StockTransferListCursorPosition = Readonly<{
 	sortDate: string;
 	updatedAt: string;
 	transferId: string;
+	snapshotUpdatedAt: string;
 }>;
 
 type StockTransferListCursorPayload = StockTransferListCursorPosition &
@@ -885,6 +887,7 @@ export function encodeStockTransferListCursor(
 		sortDate: position.sortDate,
 		updatedAt: position.updatedAt,
 		transferId: position.transferId,
+		snapshotUpdatedAt: position.snapshotUpdatedAt,
 	} satisfies StockTransferListCursorPayload));
 }
 
@@ -905,6 +908,7 @@ export function decodeStockTransferListCursor(
 			"sortDate",
 			"updatedAt",
 			"transferId",
+			"snapshotUpdatedAt",
 		]);
 		if (payload.schema !== STOCK_TRANSFER_LIST_CURSOR_SCHEMA) {
 			invalidListQuery("cursor schema is not supported.");
@@ -928,6 +932,10 @@ export function decodeStockTransferListCursor(
 			transferId: listQueryNonEmptyString(
 				payload.transferId,
 				"cursor.transferId",
+			),
+			snapshotUpdatedAt: validCursorDate(
+				payload.snapshotUpdatedAt,
+				"cursor.snapshotUpdatedAt",
 			),
 		};
 	} catch (error) {

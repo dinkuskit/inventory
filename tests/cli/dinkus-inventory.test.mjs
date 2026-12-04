@@ -163,6 +163,32 @@ test("config files are non-secret and profiles select read context", async () =>
 	assert.match(secret.stderr, /non-secret/);
 });
 
+test("scoped stock shows a newly registered SKU before the first physical count", async () => {
+	const key = { poolId: "pool_demo", locationId: "location_north", skuId: "sku_keychain" };
+	const routes = {
+		"GET /v1/stock": () => json(200, { balance: { schema: "dinkuskit.inventory.balance-read-result/v1", outcome: "not_found", key } }),
+		"GET /v1/stock/opening/eligibility": () => json(200, {
+			key, sku: { inventorySkuId: key.skuId, unit: "each" }, location: { locationId: key.locationId, status: "active" },
+			balance: null, eligibility: "eligible", hasStockHistory: false,
+		}),
+	};
+	const read = async (command, overrides) => run([...CONTEXT_FLAGS, "stock", ...command], { service: fakeService({ ...routes, ...overrides }) });
+	const result = await read(["show", key.skuId, "--plain"]);
+	assert.equal(result.code, EXIT.ok);
+	assert.match(result.stdout, /onHand=0\treserved=0\tavailable=0/);
+	assert.match(result.stdout, /unit=each\tversion=0/);
+	const wrong = await read(["list", "--json"], { "GET /v1/locations": () => json(200, { locations: [] }) });
+	assert.equal(wrong.code, EXIT.failure);
+	assert.equal(oneJsonDocument(wrong.stdout).error.code, "location_not_found");
+	assert.deepEqual(wrong.calls.map(({ url }) => url.pathname), ["/v1/status", "/v1/locations"]);
+	const unavailable = await read(["show", key.skuId, "--json"], { "GET /v1/stock/opening/eligibility": () => json(503, { error: "service_unavailable" }) });
+	assert.notEqual(unavailable.code, EXIT.ok, "unavailable eligibility is not zero stock");
+	assert.equal(oneJsonDocument(unavailable.stdout).data, undefined);
+	const missing = await read(["show", key.skuId, "--json"], { "GET /v1/stock/opening/eligibility": () => json(404, { error: "sku_not_registered" }) });
+	assert.equal(missing.code, EXIT.failure);
+	assert.equal(oneJsonDocument(missing.stdout).error.code, "sku_not_registered");
+});
+
 test("the token is never sent to an endpoint from project config", async () => {
 	const cwd = mkdtempSync(join(tmpdir(), "dinkus-inventory-project-"));
 	mkdirSync(join(cwd, ".dinkuskit"));

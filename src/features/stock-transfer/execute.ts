@@ -9,6 +9,7 @@ import {
 } from "../../domain/opening-balance.ts";
 import {
 	addExactDecimal,
+	compareExactDecimal,
 	subtractExactDecimal,
 } from "../../domain/exact-decimal.ts";
 import type {
@@ -672,6 +673,17 @@ export function executeStockTransferCommandInTransaction(
 		before,
 		after,
 	);
+	// Plan first, then reject atomically before any balance or receipt is persisted.
+	if (command.type !== CANCEL_STOCK_TRANSFER_TYPE &&
+		planning.effects.some((effect) =>
+			effect.locationId === after.originLocationId &&
+			compareExactDecimal(effect.balanceAfter.available.value, "0") < 0 &&
+			(command.type === DISPATCH_STOCK_TRANSFER_TYPE ||
+			 compareExactDecimal(effect.balanceAfter.available.value, effect.balanceBefore?.available.value ?? "0") < 0)
+		)) {
+		return durableRejection(transaction, command, commandDigest,
+			"insufficient_available", "Available origin stock is not enough for this transfer. Reconcile physical stock, reduce the transfer quantity, or release blocking reservations.");
+	}
 	const receipt: StockTransferReceiptV2 = {
 		schema: RECEIPT_SCHEMA,
 		receiptId: idFrom(dependencies.createReceiptId, "createReceiptId"),

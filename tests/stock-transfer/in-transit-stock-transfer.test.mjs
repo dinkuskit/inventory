@@ -133,10 +133,10 @@ async function balance(store, locationId) {
 	});
 }
 
-test("dispatches despite order-priority oversell and exactly reopens with immutable audit", async (t) => {
+test("dispatches within available stock and exactly reopens with immutable audit", async (t) => {
 	const filePath = await databasePath(t, "lifecycle");
 	let store = createLocalSqliteTestStore({ filePath });
-	await seed(store, filePath, { reserved: "8" });
+	await seed(store, filePath, { reserved: "2" });
 
 	const created = await executeAt(store, "2026-08-30T09:00:00.000Z")(
 		createCommand(),
@@ -150,12 +150,12 @@ test("dispatches despite order-priority oversell and exactly reopens with immuta
 	assert.equal(createdRead.outcome, "found");
 	assert.deepEqual(createdRead.lineStock, [{
 		skuId: "sku_hat",
-		originMovable: { value: "2", unit: "each" },
+		originMovable: { value: "8", unit: "each" },
 		quantityToMove: { value: "5", unit: "each" },
 		destinationOnHand: { value: "0", unit: "each" },
-		projectedOriginAvailable: { value: "-3", unit: "each" },
-		reservedForOrders: { value: "8", unit: "each" },
-		availability: "not_available",
+		projectedOriginAvailable: { value: "3", unit: "each" },
+		reservedForOrders: { value: "2", unit: "each" },
+		availability: "available",
 	}]);
 
 	const dispatchCommand = transitionCommand(
@@ -176,23 +176,15 @@ test("dispatches despite order-priority oversell and exactly reopens with immuta
 	assert.equal(dispatched.receipt.type, "transfer.dispatch");
 	assert.equal("reason" in dispatched.receipt, false);
 	assert.deepEqual(dispatched.receipt.principal, principal);
-	assert.deepEqual(dispatched.warnings, [{
-		code: "negative_available",
-		skuId: "sku_hat",
-		locationId: "location_origin",
-		reservedForOrders: { value: "8", unit: "each" },
-		outgoingTransferCommitted: { value: "5", unit: "each" },
-		oversoldBy: { value: "3", unit: "each" },
-		message: "This transfer will leave you with -3 stock. 8 are reserved for orders.",
-	}]);
+	assert.deepEqual(dispatched.warnings, []);
 	assert.deepEqual(await balance(store, "location_origin"), {
 		poolId: "pool_test",
 		locationId: "location_origin",
 		skuId: "sku_hat",
 		onHand: { value: "5", unit: "each" },
-		reserved: { value: "8", unit: "each" },
+		reserved: { value: "2", unit: "each" },
 		outgoingTransferCommitted: { value: "0", unit: "each" },
-		available: { value: "-3", unit: "each" },
+		available: { value: "3", unit: "each" },
 		expected: { value: "0", unit: "each" },
 		inTransit: { value: "0", unit: "each" },
 		version: "3",
@@ -417,4 +409,25 @@ test("rolls back every dispatch effect when durable persistence fails", async (t
 		transferId: created.transfer.transferId,
 	})).transfer, created.transfer);
 	assert.equal(await store.readCommand("cmd_rollback_dispatch"), null);
+});
+
+
+test("dispatch rejects a legacy commitment that now exceeds available stock", async (t) => {
+ const filePath = await databasePath(t, "legacy-short");
+ const store = createLocalSqliteTestStore({filePath});
+ t.after(()=>store.close());
+ await seed(store, filePath, {reserved:"0"});
+ const created = await executeAt(store, "2026-08-30T09:00:00.000Z")(createCommand(), {principal});
+ assert.equal(created.outcome, "committed");
+ const db = new DatabaseSync(filePath);
+ db.exec("UPDATE inventory_balances SET reserved_value = '8', available_value = '-3' WHERE location_id = 'location_origin'");
+ db.close();
+ const before = await balance(store, "location_origin");
+ const command = transitionCommand("transfer.dispatch", created.transfer, "cmd_legacy_short");
+ const execute = executeAt(store, "2026-08-30T10:00:00.000Z", "must_not_write");
+ const result = await execute(command, {principal});
+ assert.equal(result.outcome, "rejected");
+ assert.equal(result.code, "insufficient_available");
+ assert.deepEqual(await execute(command, {principal}), result);
+ assert.deepEqual(await balance(store, "location_origin"), before);
 });

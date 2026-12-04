@@ -331,7 +331,7 @@ export function executeReserveStockInTransaction(
 	if (replayed !== null) return replayed;
 
 	const orderLineKey = reservationOrderLineKey(command.payload.orderLine);
-	const existingHold = transaction.getActiveReservationByOrderLineKey(
+	const existingHold = transaction.getReservationByOrderLineKey(
 		orderLineKey,
 	);
 	if (existingHold !== null) {
@@ -533,6 +533,19 @@ export function executeReleaseStockInTransaction(
 			"The reservation is not active.",
 		);
 	}
+	const packedQuantity = subtractExactDecimal(
+		current.originalQuantity.value,
+		current.quantity.value,
+	);
+	if (compareExactDecimal(packedQuantity, "0") > 0) {
+		return durableRejection(
+			transaction,
+			command.commandId,
+			commandDigest,
+			"reservation_already_packed",
+			"A partially packed reservation cannot be released. Unpack the packed stock first.",
+		);
+	}
 
 	const key = {
 		poolId: command.context.poolId,
@@ -654,6 +667,16 @@ export function executePackStockInTransaction(
 	}
 	if (compareExactDecimal(before.reserved.value, current.quantity.value) < 0) {
 		throw new Error("Reserved stock is short of the packed hold.");
+	}
+
+	if (compareExactDecimal(before.onHand.value, current.quantity.value) < 0) {
+		return durableRejection(
+			transaction,
+			command.commandId,
+			commandDigest,
+			"insufficient_on_hand",
+			"Physical stock is not enough to pack this quantity. Reconcile physical stock or reduce the packing quantity.",
+		);
 	}
 
 	const after = applyPackDelta(before, current.quantity.value);
@@ -791,6 +814,15 @@ export function executePackAllStockInTransaction(
 		}
 		if (compareExactDecimal(before.reserved.value, current.quantity.value) < 0) {
 			throw new Error("Reserved stock is short of the packed hold.");
+		}
+		if (compareExactDecimal(before.onHand.value, current.quantity.value) < 0) {
+			return durableRejection(
+				transaction,
+				command.commandId,
+				commandDigest,
+				"insufficient_on_hand",
+				"Physical stock is not enough to pack this quantity. Reconcile physical stock or reduce the packing quantity.",
+			);
 		}
 		const after = applyPackDelta(before, current.quantity.value);
 		working.set(key, after);
@@ -1085,6 +1117,15 @@ export function executePackSomeStockInTransaction(
 		command.payload.quantity.value,
 	);
 	const finished = compareExactDecimal(remaining, "0") === 0;
+	if (compareExactDecimal(before.onHand.value, command.payload.quantity.value) < 0) {
+		return durableRejection(
+			transaction,
+			command.commandId,
+			commandDigest,
+			"insufficient_on_hand",
+			"Physical stock is not enough to pack this quantity. Reconcile physical stock or reduce the packing quantity.",
+		);
+	}
 	const after = applyPackDelta(before, command.payload.quantity.value);
 	const packedAt = committedAtFrom(dependencies.now);
 	const nextStatus = finished ? "packed" : "partially_packed";

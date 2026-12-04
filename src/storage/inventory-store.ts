@@ -153,6 +153,7 @@ export type StockTransferListPosition = Readonly<{
 	sortDate: string;
 	updatedAt: string;
 	transferId: string;
+	snapshotUpdatedAt: string;
 }>;
 
 export type ListStockTransfersQuery = Readonly<{
@@ -205,6 +206,9 @@ export interface InventoryTransaction {
 	getStockTransferByReferenceKey(referenceKey: string): StockTransferRecord | null;
 	getReservation(reservationId: string): ReservationRecord | null;
 	getActiveReservationByOrderLineKey(
+		orderLineKey: string,
+	): ReservationRecord | null;
+	getReservationByOrderLineKey(
 		orderLineKey: string,
 	): ReservationRecord | null;
 	getLocation(locationId: string): LocationRecord | null;

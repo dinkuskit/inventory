@@ -14,11 +14,14 @@ index on active `(pool_id, order_line_key)`.
 - Inventory mints the reservation ID.
 - Reserve fails closed when available < quantity. Available is
   `onHand - reserved - outgoingTransferCommitted`.
-- One active hold per pool and order/line. Matching contents return `existing`.
+- One durable identity per pool and order/line, including packed, delivered, and canceled history. Matching original contents return `existing`.
   Different contents reject `order_line_conflict`.
 - Release cancels into durable history and returns reserved stock to available.
-- The same order/line may reserve again after cancel under a new ID.
+- Replaying the same order/line after pack or release cannot allocate another hold.
 - Exact command-ID retry returns the original terminal result.
+
+Pack, Pack All, and Pack Some reject with `insufficient_on_hand` before any
+balance mutation if physical on-hand cannot cover the packed quantity.
 
 ## Out of this slice
 

@@ -511,3 +511,100 @@ test("rejects malformed names and missing target locations before storage", asyn
 	assert.equal(await store.readCommand("cmd_blank"), null);
 	assert.equal(await store.readCommand("cmd_missing_location"), null);
 });
+
+test("location update rejects a stale previous version", async (t) => {
+	const store = createLocalSqliteTestStore({
+		filePath: await databasePath(t, "stale-version"),
+	});
+	t.after(() => store.close());
+	const locationAt = (version, name) => ({
+		poolId: "pool_test",
+		locationId: "location_warehouse",
+		name,
+		nameKey: name.toLocaleLowerCase("en-US"),
+		status: "active",
+		version,
+		createdAt: "2026-08-01T08:00:00.000Z",
+		updatedAt: "2026-08-01T08:00:00.000Z",
+		archivedAt: null,
+	});
+	const created = locationAt("1", "Warehouse");
+	const renamed = locationAt("2", "Warehouse Annex");
+	let sequence = 0;
+	const commit = (transaction, previous, location) => {
+		sequence += 1;
+		transaction.commitLocation({
+			commandId: `cmd_location_${sequence}`,
+			commandDigest: `digest_location_${sequence}`,
+			previous,
+			location,
+			receipt: { receiptId: `rcpt_location_${sequence}` },
+			result: { outcome: "committed" },
+		});
+	};
+	await store.runTransaction("pool_test", (transaction) =>
+		commit(transaction, null, created));
+	await store.runTransaction("pool_test", (transaction) =>
+		commit(transaction, created, renamed));
+	await assert.rejects(
+		() =>
+			store.runTransaction("pool_test", (transaction) =>
+				commit(
+					transaction,
+					created,
+					locationAt("2", "Stale Warehouse"),
+				)),
+		/Location update lost its target row/u,
+	);
+	const stored = await store.runTransaction("pool_test", (transaction) =>
+		transaction.getLocation("location_warehouse"));
+	assert.equal(stored.name, "Warehouse Annex");
+	assert.equal(stored.version, "2");
+});
+
+test("retained transaction handle is closed after commit and after rollback", async (t) => {
+	const store = createLocalSqliteTestStore({
+		filePath: await databasePath(t, "retained-handle"),
+	});
+	t.after(() => store.close());
+
+	let rolledBack;
+	await assert.rejects(
+		() =>
+			store.runTransaction("pool_test", (transaction) => {
+				rolledBack = transaction;
+				throw new Error("force rollback");
+			}),
+		/force rollback/u,
+	);
+	assert.throws(
+		() =>
+			rolledBack.storeCommandResult({
+				commandId: "cmd_after_rollback",
+				commandDigest: "digest_after_rollback",
+				result: { outcome: "committed" },
+			}),
+		/Inventory transaction is closed/u,
+	);
+	assert.equal(await store.readCommand("cmd_after_rollback"), null);
+
+	let committed;
+	await store.runTransaction("pool_test", (transaction) => {
+		committed = transaction;
+	});
+	assert.throws(
+		() =>
+			committed.storeCommandResult({
+				commandId: "cmd_after_commit",
+				commandDigest: "digest_after_commit",
+				result: { outcome: "committed" },
+			}),
+		/Inventory transaction is closed/u,
+	);
+	assert.throws(
+		() =>
+			committed.getLocation("location_warehouse"),
+		/Inventory transaction is closed/u,
+	);
+	assert.equal(await store.readCommand("cmd_after_commit"), null);
+});

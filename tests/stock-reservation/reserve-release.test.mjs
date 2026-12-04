@@ -3,13 +3,16 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { DatabaseSync } from "node:sqlite";
 
 import {
 	createExecuteStockTransferCommand,
+	createPackSomeStock,
 	createReadSkuLocationBalance,
 	createReleaseStock,
 	createReserveStock,
 	createSetOpeningBalance,
+	createUnpackStock,
 } from "../../src/index.ts";
 import { createLocalSqliteTestStore } from "../../src/storage/local-sqlite-test-store.ts";
 import { createFixtureLocation } from "../helpers/location-fixture.mjs";
@@ -216,7 +219,7 @@ test("the same order line returns the original hold or conflicts", async (t) => 
 	assert.equal(conflict.code, "order_line_conflict");
 });
 
-test("a canceled order line can be reserved again with a new id", async (t) => {
+test("a released order line deduplicates against its durable history", async (t) => {
 	const store = createLocalSqliteTestStore({
 		filePath: await databasePath(t, "again"),
 	});
@@ -255,8 +258,8 @@ test("a canceled order line can be reserved again with a new id", async (t) => {
 		reserveCommand({ commandId: "cmd_reserve_hat_again" }),
 		{ principal },
 	);
-	assert.equal(again.outcome, "reserved");
-	assert.equal(again.reservation.reservationId, "rsv_hat_002");
+	assert.equal(again.outcome, "existing");
+	assert.equal(again.reservation.reservationId, "rsv_hat_001");
 });
 
 test("distinct order lines with a separator keep separate holds", async (t) => {
@@ -354,4 +357,156 @@ test("outgoing transfer commitments reduce reservable stock", async (t) => {
 	);
 	assert.equal(result.outcome, "rejected");
 	assert.equal(result.code, "insufficient_available");
+});
+
+test("release rejects a partially packed reservation until its packed stock is unpacked", async (t) => {
+	const store = createLocalSqliteTestStore({
+		filePath: await databasePath(t, "partial-release"),
+	});
+	await seedHats(store);
+	let receipt = 0;
+	const nextReceipt = () => `rcpt_partial_${++receipt}`;
+	const reserve = createReserveStock({
+		store,
+		now: () => new Date("2026-09-25T12:00:00.000Z"),
+		createReservationId: () => "rsv_partial_001",
+		createReceiptId: nextReceipt,
+	});
+	assert.equal(
+		(await reserve(
+			reserveCommand({ commandId: "cmd_reserve_partial" }),
+			{ principal },
+		)).outcome,
+		"reserved",
+	);
+	const packedSome = await createPackSomeStock({
+		store,
+		now: () => new Date("2026-09-25T12:05:00.000Z"),
+		createReceiptId: nextReceipt,
+	})(
+		{
+			schema: "dinkuskit.inventory.command/v1",
+			commandId: "cmd_pack_some_partial",
+			type: "stock.pack_some",
+			context: { siteId: "site_test", poolId: "pool_test" },
+			payload: {
+				reservationId: "rsv_partial_001",
+				quantity: { value: "1", unit: "each" },
+			},
+			references: [],
+		},
+		{ principal },
+	);
+	assert.equal(packedSome.outcome, "packed_some");
+	assert.equal(packedSome.reservation.status, "partially_packed");
+
+	const release = createReleaseStock({
+		store,
+		now: () => new Date("2026-09-25T12:06:00.000Z"),
+		createReceiptId: nextReceipt,
+	});
+	const releaseCommandFor = (commandId) => ({
+		schema: "dinkuskit.inventory.command/v1",
+		commandId,
+		type: "stock.release",
+		context: { siteId: "site_test", poolId: "pool_test" },
+		payload: { reservationId: "rsv_partial_001" },
+		references: [],
+	});
+	const refused = await release(
+		releaseCommandFor("cmd_release_partial_refused"),
+		{ principal },
+	);
+	assert.equal(refused.outcome, "rejected");
+	assert.equal(refused.code, "reservation_already_packed");
+
+	const read = createReadSkuLocationBalance({ store });
+	const balanceOf = async () =>
+		(await read({
+			poolId: "pool_test",
+			locationId: "location_north",
+			skuId: "sku_hat",
+		})).balance;
+	const stranded = await balanceOf();
+	// The one packed hat stays out of on-hand and the two unpacked hats stay
+	// reserved: release stranded neither bucket.
+	assert.equal(stranded.onHand.value, "9");
+	assert.equal(stranded.reserved.value, "2");
+	assert.equal(stranded.available.value, "7");
+
+	const unpacked = await createUnpackStock({
+		store,
+		now: () => new Date("2026-09-25T12:07:00.000Z"),
+		createReceiptId: nextReceipt,
+	})(
+		{
+			schema: "dinkuskit.inventory.command/v1",
+			commandId: "cmd_unpack_partial",
+			type: "stock.unpack",
+			context: { siteId: "site_test", poolId: "pool_test" },
+			payload: { reservationId: "rsv_partial_001" },
+			references: [],
+		},
+		{ principal },
+	);
+	assert.equal(unpacked.outcome, "unpacked");
+	const released = await release(
+		releaseCommandFor("cmd_release_partial_after_unpack"),
+		{ principal },
+	);
+	assert.equal(released.outcome, "released");
+	const restored = await balanceOf();
+	assert.equal(restored.onHand.value, "10");
+	assert.equal(restored.reserved.value, "0");
+	assert.equal(restored.available.value, "10");
+});
+
+// Historical IDs sort before the live hold: lookup must prefer lifecycle, not ID.
+test("order-line lookup prefers live holds over historical reservations", async (t) => {
+ const filePath = await databasePath(t, "live-precedence");
+ const store = createLocalSqliteTestStore({ filePath });
+ t.after(() => store.close());
+ const db = new DatabaseSync(filePath);
+ t.after(() => db.close());
+ for (const status of ["not_shipped", "partially_packed"]) {
+  const key = `order-line-${status}`;
+  for (const [id, state] of [["a_history", "canceled"], ["b_history", "packed"], ["c_history", "delivered"], ["z_live", status]]) {
+   db.prepare(`INSERT INTO inventory_reservations (pool_id, reservation_id, order_line_key, status, version, reservation_json) VALUES (?, ?, ?, ?, 1, ?)`).run("pool_test", `${key}-${id}`, key, state, JSON.stringify({ reservationId: `${key}-${id}`, status: state }));
+  }
+  const found = await store.runTransaction("pool_test", tx => tx.getReservationByOrderLineKey(key));
+  assert.equal(found.reservationId, `${key}-z_live`);
+  db.prepare("DELETE FROM inventory_reservations WHERE reservation_id = ?").run(`${key}-z_live`);
+  const historical = await store.runTransaction("pool_test", tx => tx.getReservationByOrderLineKey(key));
+  assert.equal(historical.reservationId, `${key}-b_history`);
+ }
+});
+
+// Predecessor databases allowed a replacement after canceling the original hold.
+test("reopened predecessor history resolves the later fulfilled replacement", async (t) => {
+ for (const status of ["packed", "delivered"]) {
+  const filePath = await databasePath(t, `replacement-${status}`);
+  let store = createLocalSqliteTestStore({ filePath });
+  await seedHats(store);
+  store.close();
+  const db = new DatabaseSync(filePath);
+  const orderLine = { kind: "commerce.order_line", id: "OL-1842" };
+  for (const [id, lifecycle, quantity, createdAt] of [
+   ["a_old", "canceled", "3", "2026-09-25T12:00:00.000Z"],
+   ["z_new", status, "5", "2026-09-25T13:00:00.000Z"],
+  ]) {
+   const record = { schema: "dinkuskit.inventory.reservation/v1", reservationId: id,
+    poolId: "pool_test", locationId: "location_north", skuId: "sku_hat", orderLine,
+    quantity: { value: "0", unit: "each" }, originalQuantity: { value: quantity, unit: "each" },
+    status: lifecycle, version: "2", createdAt, createdBy: principal };
+   db.prepare(`INSERT INTO inventory_reservations (pool_id, reservation_id, order_line_key, status, version, reservation_json) VALUES (?, ?, ?, ?, 2, ?)`).run("pool_test", id, JSON.stringify([orderLine.kind, orderLine.id]), lifecycle, JSON.stringify(record));
+  }
+  db.close();
+  store = createLocalSqliteTestStore({ filePath });
+  const result = await createReserveStock({ store, now: () => new Date("2026-09-25T14:00:00.000Z"), createReservationId: () => "unexpected", createReceiptId: () => "rcpt_retry" })(reserveCommand({
+   commandId: `cmd_retry_${status}`, payload: { skuId: "sku_hat", orderLine, quantity: { value: "5", unit: "each" } },
+  }), { principal });
+  assert.equal(result.outcome, "existing");
+  assert.equal(result.reservation.reservationId, "z_new");
+  store.close();
+ }
 });
