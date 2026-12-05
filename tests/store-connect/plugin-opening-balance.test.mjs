@@ -156,3 +156,33 @@ test('unknown, unavailable, and historical stock never permit a new opening prev
   assert.equal(previews, 0); assert.equal(await kv.get('state:opening-balance-intent'), null);
  }
 });
+
+test("invalid initial count returns the same editable stock form without saving a preview", async () => {
+	const kv = mockKv();
+	let confirms = 0;
+	const c = ctx(async req => {
+		const path = new URL(req.url).pathname;
+		if (path === "/v1/skus") return Response.json({ skus: [
+			{ inventorySkuId: "sku_other", sku: "SKU-OTHER", displayName: "Other item", unit: "each" },
+			{ inventorySkuId: "sku_1", sku: "SKU-1", displayName: "Workshop mug", unit: "each" },
+		] });
+		if (path === "/v1/stock/opening/preview") {
+			const input = await req.json();
+			return input.quantity.value === "-1" ? Response.json({ error: "invalid_request" }, { status: 400 }) : Response.json(preview);
+		}
+		if (path === "/v1/stock/opening/confirm") confirms++;
+		return readyResponse(req);
+	}, kv);
+	const submit = input => plugin.routes.admin.handler({ input, user: { id: "admin_a" } }, c);
+	const refused = await submit({ ...openingRequest, values: { ...openingRequest.values, quantity_value: "-1" } });
+	assert.equal(refused.blocks.find(block => block.type === "banner" && block.title === "Check the initial stock count")?.variant, "alert");
+	const form = refused.blocks.find(block => block.block_id === "opening-stock");
+	assert.deepEqual(Object.fromEntries(form.fields.map(field => [field.action_id, field.initial_value])), {
+		location_id: "loc_1", sku_id: "sku_1", quantity_value: "-1",
+	});
+	assert.equal(await kv.get("state:selected-sku"), null);
+	assert.equal(await kv.get("state:opening-balance-intent"), null);
+	await submit(openingRequest);
+	assert.equal((await kv.get("state:opening-balance-intent")).status, "preview");
+	assert.equal(confirms, 0);
+});
