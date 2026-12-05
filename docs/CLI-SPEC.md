@@ -355,10 +355,10 @@ Possessing the executable grants no pool, location, or mutation permission.
 
 ## Contract transcripts
 
-The following examples use fictional IDs and demonstrate the intended
-interface only.
+The following examples use fictional IDs. The stock read and opening-balance
+preview show excerpts of the wired CLI's JSON output; other fields are omitted.
 
-### Read one balance
+### Read one balance before the first count
 
 ```sh
 dinkus-inventory --site site_demo --pool pool_demo --location location_north \
@@ -376,15 +376,25 @@ dinkus-inventory --site site_demo --pool pool_demo --location location_north \
     "locationId": "location_north"
   },
   "data": {
-    "skuId": "sku_keychain",
-    "onHand": "5",
-    "reserved": "1",
-    "available": "4",
-    "unit": "each",
-    "version": "8"
+    "outcome": "found",
+    "balance": {
+      "skuId": "sku_keychain",
+      "onHand": { "value": "0", "unit": "each" },
+      "reserved": { "value": "0", "unit": "each" },
+      "outgoingTransferCommitted": { "value": "0", "unit": "each" },
+      "available": { "value": "0", "unit": "each" },
+      "expected": { "value": "0", "unit": "each" },
+      "inTransit": { "value": "0", "unit": "each" },
+      "version": "0",
+      "hasStockHistory": false
+    }
   }
 }
 ```
+
+Read `.data.balance.hasStockHistory` to distinguish an uncounted SKU-location
+from a balance someone already counted at zero. The amount alone does not tell
+these cases apart. This nesting is for a read with `--location`.
 
 ### Preview initial stock
 
@@ -406,19 +416,34 @@ dinkus-inventory --site site_demo --pool pool_demo --location location_north \
   },
   "data": {
     "skuId": "sku_keychain",
-    "before": "0",
-    "after": "5",
-    "unit": "each",
-    "expectedVersion": "0"
+    "locationId": "location_north",
+    "balanceBefore": {
+      "onHand": { "value": "0", "unit": "each" },
+      "version": "0"
+    },
+    "balanceAfter": {
+      "onHand": { "value": "5", "unit": "each" },
+      "version": "1"
+    }
   },
   "confirmation": {
     "value": "confirm_example",
-    "expiresAt": "2026-01-01T12:05:00Z"
-  }
+    "expiresAt": "2026-01-01T12:05:00.000Z"
+  },
+  "warnings": [
+    { "message": "This opening balance permanently starts stock history for this SKU-location." }
+  ]
 }
 ```
 
+Review the context, before and after balances, and warnings. The preview does
+not start stock history, create a receipt, or change on-hand stock.
+
 ### Commit the exact preview
+
+Before running this command, replace `confirm_example` with the actual
+`.confirmation.value` from the reviewed preview. Keep the same count, reason,
+note and context; submit before `.confirmation.expiresAt`.
 
 ```sh
 dinkus-inventory --site site_demo --pool pool_demo --location location_north \
@@ -427,9 +452,11 @@ dinkus-inventory --site site_demo --pool pool_demo --location location_north \
   --no-input --confirm confirm_example --json
 ```
 
-The successful JSON shape is the committed example in the output contract. A
-second opening-balance attempt returns `outcome: "rejected"`, code
-`opening_balance_already_set`, and exit `1`; it never edits the first receipt.
+The successful JSON shape is the committed example in the output contract. Run
+`stock show` again to verify the counted balance and `hasStockHistory: true`.
+A new opening-balance dry run for the same SKU-location now exits `1` with
+`outcome: "rejected"` and `.error.code` of `opening_balance_already_set`; it
+never edits the first receipt.
 
 ### Resolve an unknown outcome
 
