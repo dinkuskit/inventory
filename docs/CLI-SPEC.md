@@ -441,15 +441,15 @@ not start stock history, create a receipt, or change on-hand stock.
 
 ### Commit the exact preview
 
-Set `confirmation` to the actual `.confirmation.value` from the reviewed
-preview, not the example value above. Keep the same count, reason, note and
-context; submit before `.confirmation.expiresAt`.
+Before running this command, replace `confirm_example` with the actual
+`.confirmation.value` from the reviewed preview. Keep the same count, reason,
+note and context; submit before `.confirmation.expiresAt`.
 
 ```sh
 dinkus-inventory --site site_demo --pool pool_demo --location location_north \
   stock set-initial sku_keychain --quantity 5 --unit each \
   --reason physical_count --note "Set Initial Stock" \
-  --no-input --confirm "$confirmation" --json
+  --no-input --confirm confirm_example --json
 ```
 
 The successful JSON shape is the committed example in the output contract. Run
