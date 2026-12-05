@@ -65,8 +65,18 @@ const managedSkuListSchema = z.strictObject({ skus: z.array(managedSkuSchema) })
 type Session = StoreConnectSession;
 
 class InventoryApiError extends Error {
-	code: string;
-	constructor(code: string) { super("Inventory request rejected"); this.code = code; }
+	readonly code: string;
+	readonly status: number;
+	constructor(code: string, status: number) {
+		super("Inventory request rejected");
+		this.code = code;
+		this.status = status;
+	}
+}
+
+function isStockPreviewInputError(error: unknown): boolean {
+	return error instanceof InventoryApiError && error.status === 400 &&
+		(error.code === "invalid_request" || error.code === "invalid_command");
 }
 
 const previewEffectBalanceSchema = z.object({ onHand: qty, reserved: qty, available: qty, version: z.string() });
@@ -400,7 +410,7 @@ async function api(ctx: PluginContext, token: string, siteId: string, path: stri
 	if (!response.ok) {
 		if (response.status === 401) throw new Error("sign_in_required");
 		const rejected = z.object({ error: z.string(), message: z.optional(z.string()) }).safeParse(body);
-		if (rejected.success && [400, 403, 404, 409].includes(response.status)) throw new InventoryApiError(rejected.data.error);
+		if (rejected.success && [400, 403, 404, 409].includes(response.status)) throw new InventoryApiError(rejected.data.error, response.status);
 		throw new Error("Inventory request unavailable");
 	}
 	return body;
@@ -739,7 +749,16 @@ async function executeLocationMoveConfirm(ctx: PluginContext, adminId: string, t
 	return render(ctx, adminId);
 }
 
-async function render(ctx: PluginContext, adminId: string): Promise<BlockResponse> {
+type StockPreviewDraft = {
+	kind: "opening" | "adjustment";
+	locationId: string;
+	skuId: string;
+	quantity?: string;
+	note?: string;
+};
+const draftText = (value: unknown) => typeof value === "string" ? value : undefined;
+
+async function render(ctx: PluginContext, adminId: string, draft?: StockPreviewDraft): Promise<BlockResponse> {
 	if (await obsoleteSessionRevision(ctx)) {
 		return page([
 			{ type: "banner", variant: "alert", title: "Reconnect required", description: "This Inventory connection is from an obsolete development protocol. It is not reused or silently cleared. Discard only this connection session, then explicitly reconnect Inventory." },
@@ -946,8 +965,8 @@ twoButtons("confirm_opening_balance", "Confirm initial stock", opening.command.c
 	}
 
 	const skuList = managedSkuListSchema.parse(await api(ctx, session.token, session.siteId, "/v1/skus"));
-	const selectedLocId = await ctx.kv.get<string>("state:selected-location");
-	const storedSkuId = await ctx.kv.get<string>("state:selected-sku");
+	const selectedLocId = draft?.locationId ?? await ctx.kv.get<string>("state:selected-location");
+	const storedSkuId = draft?.skuId ?? await ctx.kv.get<string>("state:selected-sku");
 	const selectedSku = skuList.skus.find(sku => sku.inventorySkuId === storedSkuId) ?? skuList.skus[0];
 	const selectedSkuId = selectedSku?.inventorySkuId;
 	const activeLocation = locations.locations.find(l => l.locationId === selectedLocId) ?? locations.locations[0];
@@ -1004,15 +1023,23 @@ twoButtons("confirm_opening_balance", "Confirm initial stock", opening.command.c
 	});
 
 	if (selectedSkuId && activeLocation) {
+		const matchingDraft = draft?.locationId === activeLocation.locationId && draft.skuId === selectedSkuId ? draft : undefined;
 		if (stockBalance) {
+			const correction = matchingDraft?.kind === "adjustment" ? matchingDraft : undefined;
 			blocks.push({
 				type: "section",
 				text: `Canonical Stock for SKU ${selectedSkuId} at ${activeLocation.name}: On-Hand: ${stockBalance.onHand} | Reserved: ${stockBalance.reserved} | Available: ${stockBalance.available} | Outgoing Transfer: ${stockBalance.outgoingTransferCommitted} | Expected: ${stockBalance.expected} | In-Transit: ${stockBalance.inTransit} (v${stockBalance.version})`,
 			});
+			if (correction) blocks.push({ type: "banner", variant: "alert", title: "Check the stock adjustment", description: "Enter a non-zero decimal change and a reason. No stock changed." });
 			blocks.push({
 				type: "form",
 				block_id: "adjust-stock",
-				fields: [selectField("location_id", "Active location", locationOptions, activeLocation.locationId), selectField("sku_id", "Registered SKU", skuOptions, selectedSkuId), textField("delta_value", "Signed quantity delta (e.g. -2 or 5)"), textField("note", "Reason note")],
+				fields: [
+					selectField("location_id", "Active location", locationOptions, activeLocation.locationId),
+					selectField("sku_id", "Registered SKU", skuOptions, selectedSkuId),
+					{ ...textField("delta_value", "Signed quantity delta (e.g. -2 or 5)"), initial_value: correction?.quantity },
+					{ ...textField("note", "Reason note"), initial_value: correction?.note },
+				],
 				submit: { label: "Preview stock adjustment", action_id: "preview_adjustment" },
 			});
 		} else {
@@ -1023,10 +1050,16 @@ twoButtons("confirm_opening_balance", "Confirm initial stock", opening.command.c
 					: `No authoritative stock balance found for SKU "${selectedSkuId}" at ${activeLocation.name}.`,
 			});
 			if (openingEligible) {
+				const correction = matchingDraft?.kind === "opening" ? matchingDraft : undefined;
+				if (correction) blocks.push({ type: "banner", variant: "alert", title: "Check the initial stock count", description: "Enter zero or a positive decimal count. No stock changed." });
 				blocks.push({
 					type: "form",
 					block_id: "opening-stock",
-					fields: [selectField("location_id", "Active location", locationOptions, activeLocation.locationId), selectField("sku_id", "Registered SKU", skuOptions, selectedSkuId), textField("quantity_value", "Initial quantity (non-negative)")],
+					fields: [
+						selectField("location_id", "Active location", locationOptions, activeLocation.locationId),
+						selectField("sku_id", "Registered SKU", skuOptions, selectedSkuId),
+						{ ...textField("quantity_value", "Initial quantity (non-negative)"), initial_value: correction?.quantity },
+					],
 					submit: { label: "Preview initial stock", action_id: "preview_opening_balance" },
 				});
 			}
@@ -1185,13 +1218,23 @@ async function handleAdmin(routeCtx: { input: unknown; user?: { id?: string } },
 			const eligibility = openingEligibilitySchema.parse(await api(ctx, stored.session.token, stored.session.siteId, "/v1/stock/opening/eligibility?sku_id=" + encodeURIComponent(interaction.values.sku_id) + "&location_id=" + encodeURIComponent(interaction.values.location_id)));
 			if (eligibility.key.skuId !== interaction.values.sku_id || eligibility.key.locationId !== interaction.values.location_id || eligibility.location.locationId !== interaction.values.location_id) return notice("Initial stock unavailable", "The authoritative SKU or location identity did not match the request.");
 			if (eligibility.eligibility !== "eligible" || eligibility.hasStockHistory) return notice("Initial stock unavailable", "This SKU-location has physical stock history, including zero balances. Review it as an adjustment.");
-			const preview = openingPreviewSchema.parse(await api(ctx, stored.session.token, stored.session.siteId, "/v1/stock/opening/preview", {
-				locationId: interaction.values.location_id,
-				skuId: interaction.values.sku_id,
-				quantity: { value: interaction.values.quantity_value, unit: "each" },
-				reason: { code: "physical_count", note: "Set Initial Stock after reviewing the authoritative SKU-location history" },
-				references: [],
-			}));
+			let previewRaw: unknown;
+			try {
+				previewRaw = await api(ctx, stored.session.token, stored.session.siteId, "/v1/stock/opening/preview", {
+					locationId: interaction.values.location_id,
+					skuId: interaction.values.sku_id,
+					quantity: { value: interaction.values.quantity_value, unit: "each" },
+					reason: { code: "physical_count", note: "Set Initial Stock after reviewing the authoritative SKU-location history" },
+					references: [],
+				});
+			} catch (err) {
+				if (!isStockPreviewInputError(err)) throw err;
+				return await render(ctx, adminId, {
+					kind: "opening", locationId: eligibility.key.locationId, skuId: eligibility.key.skuId,
+					quantity: draftText(interaction.values.quantity_value),
+				});
+			}
+			const preview = openingPreviewSchema.parse(previewRaw);
 			if (preview.context.siteId !== stored.session.siteId) return notice("Inventory identity changed", "The authoritative site identity did not match this signed-in session. Reconnect Inventory.");
 			const command: OpeningCommand = {
 				schema: CMD_SCHEMA,
@@ -1243,6 +1286,12 @@ async function handleAdmin(routeCtx: { input: unknown; user?: { id?: string } },
 			} catch (err) {
 				if (err instanceof InventoryApiError && err.code === "opening_balance_required") {
 					return notice("Opening balance required", "Set Initial Stock before making a stock adjustment.");
+				}
+				if (isStockPreviewInputError(err)) {
+					return await render(ctx, adminId, {
+						kind: "adjustment", locationId: targetLocation.locationId, skuId: interaction.values.sku_id,
+						quantity: draftText(interaction.values.delta_value), note: draftText(interaction.values.note),
+					});
 				}
 				throw err;
 			}

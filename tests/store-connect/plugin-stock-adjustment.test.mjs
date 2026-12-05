@@ -1060,3 +1060,44 @@ test("14. Only the originating administrator recovers an expired unsubmitted pre
 	assert.equal(await ctx.kv.get("state:stock-adjustment-intent"), null);
 	assert.match(JSON.stringify(owner), /select_stock/);
 });
+
+test("an invalid adjustment keeps both editable inputs; service failures do not become input warnings", async () => {
+	let outage = false;
+	let confirms = 0;
+	const ctx = createTestCtx({ fetchHandler: async req => {
+		const path = new URL(req.url).pathname;
+		if (path === "/v1/status") return Response.json(readyOperation());
+		if (path === "/v1/locations") return Response.json(sampleLocations());
+		if (path === "/v1/skus") return Response.json({ skus: [
+			{ inventorySkuId: "sku_mug", sku: "MUG", displayName: "Workshop mug", unit: "each" },
+		] });
+		if (path === "/v1/stock") return Response.json(sampleStockBalance());
+		if (path === "/v1/stock/adjust/preview") {
+			if (outage) return Response.json({ error: "invalid_command" }, { status: 503 });
+			const input = await req.json();
+			if (input.delta.value === "0" || !input.reason.note.trim()) {
+				return Response.json({ error: "invalid_command" }, { status: 400 });
+			}
+			return Response.json(sampleCanonicalPreview());
+		}
+		if (path === "/v1/stock/adjust/confirm") confirms++;
+		throw new Error(`Unexpected service call: ${path}`);
+	} });
+	const submit = (values = previewInput.values) => plugin.routes.admin.handler({ input: { ...previewInput, values }, user: { id: ADMIN_ID } }, ctx);
+	for (const values of [{ ...previewInput.values, delta_value: "0" }, { ...previewInput.values, note: "   " }]) {
+		const refused = await submit(values);
+		assert.equal(refused.blocks.find(block => block.type === "banner" && block.title === "Check the stock adjustment")?.variant, "alert");
+		const form = refused.blocks.find(block => block.block_id === "adjust-stock");
+		assert.deepEqual(Object.fromEntries(form.fields.map(field => [field.action_id, field.initial_value])), values);
+		assert.equal(await ctx.kv.get("state:stock-adjustment-intent"), null);
+	}
+	outage = true;
+	const unavailable = await submit();
+	assert.ok(unavailable.blocks.some(block => block.title === "Connection could not be confirmed"));
+	assert.equal(unavailable.blocks.some(block => block.block_id === "adjust-stock"), false);
+	assert.equal(await ctx.kv.get("state:stock-adjustment-intent"), null);
+	outage = false;
+	await submit();
+	assert.equal((await ctx.kv.get("state:stock-adjustment-intent")).status, "preview");
+	assert.equal(confirms, 0);
+});
