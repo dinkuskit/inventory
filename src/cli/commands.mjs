@@ -118,6 +118,16 @@ function stockRows(skuId, response) {
 }
 
 const stockTableRow = (row) => [row.skuId, row.locationId, quantity(row.onHand), quantity(row.reserved), quantity(row.available), quantity(row.expected), quantity(row.inTransit), row.version ?? ""];
+
+function stockTableRows(skuId, response, locations) {
+	const aggregate = response.stock;
+	const rows = locations.map(stockTableRow);
+	if (aggregate?.outcome === "found" && aggregate.scope?.kind === "all_locations") {
+		rows.unshift(stockTableRow({ skuId, locationId: "All locations", ...aggregate.stock }));
+	}
+	return rows;
+}
+
 const stockRecord = (row) => [
 	["skuId", row.skuId],
 	["locationId", row.locationId],
@@ -169,7 +179,7 @@ export async function stockShow(ctx) {
 	const response = await readDisplayStock(client, context, skuId, locationId);
 	const rows = stockRows(skuId, response);
 	if (rows.length === 0) throw new CliError("stock_not_found", `No stock record for ${skuId}${locationId ? ` at ${locationId}` : ""}.`);
-	return { context: { ...context, locationId }, data: response.balance ?? response.stock, human: table(STOCK_HEADERS, rows.map(stockTableRow)), plain: rows.map(stockRecord) };
+	return { context: { ...context, locationId }, data: response.balance ?? response.stock, human: table(STOCK_HEADERS, stockTableRows(skuId, response, rows)), plain: rows.map(stockRecord) };
 }
 
 export async function stockList(ctx) {
@@ -178,8 +188,14 @@ export async function stockList(ctx) {
 	await requireActiveStockLocation(client, context, locationId);
 	const { skus = [] } = await client.skus();
 	const rows = [];
-	for (const sku of skus) rows.push(...stockRows(sku.inventorySkuId, await readDisplayStock(client, context, sku.inventorySkuId, locationId)));
-	return { context: { ...context, locationId }, data: { stock: rows }, human: table(STOCK_HEADERS, rows.map(stockTableRow)), plain: rows.map(stockRecord) };
+	const humanRows = [];
+	for (const { inventorySkuId: skuId } of skus) {
+		const response = await readDisplayStock(client, context, skuId, locationId);
+		const locations = stockRows(skuId, response);
+		rows.push(...locations);
+		humanRows.push(...stockTableRows(skuId, response, locations));
+	}
+	return { context: { ...context, locationId }, data: { stock: rows }, human: table(STOCK_HEADERS, humanRows), plain: rows.map(stockRecord) };
 }
 
 export async function receiptsList(ctx) {
