@@ -144,8 +144,13 @@ establishes physical stock history there, and records the automatic receiver
 and timestamp with no reason field. A shortage or damaged unit is a separate
 reasoned destination adjustment after full receipt. Every command is versioned,
 idempotent, actor-bearing, and committed with its immutable receipt. Partial
-receipt, Received reversion, GUI, and runtime service exposure remain later
-slices.
+receipt and Received reversion remain later slices.
+
+The Inventory Admin **Preview location move** form uses the existing Create,
+Dispatch and Receive commands for a single SKU. If Create refuses the move
+because the origin does not have enough available stock, nothing moved. The
+administrator who started the move can edit the retained form and must preview
+and confirm again. If the outcome is unknown, retry the original move instead.
 
 The platform-neutral transfer read surface now also lists either Open or Done
 work for one explicit active location or for All Locations. Open contains

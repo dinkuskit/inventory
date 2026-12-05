@@ -232,16 +232,18 @@ const canonicalStockAdjustmentResultSchema = z.discriminatedUnion("outcome", [
 	}),
 ]);
 
-const moveDataSchema = z.object({
+const moveDraftSchema = z.object({
+	originLocationId: id,
+	destinationLocationId: id,
+	skuId: id,
+	quantity: qty,
+});
+const moveDataSchema = z.extend(moveDraftSchema, {
 	initiatingAdminId: id,
 	commandId: id,
-	originLocationId: id,
 	originLocationName: z.string(),
-	destinationLocationId: id,
 	destinationLocationName: z.string(),
-	skuId: id,
 	skuDisplayName: z.string(),
-	quantity: qty,
 	expiresAt: z.number(),
 	planningDate: z.optional(z.iso.date()),
 	transferId: z.optional(z.string()),
@@ -251,7 +253,7 @@ const locationMoveIntentSchema = z.discriminatedUnion("status", [
 	z.extend(moveDataSchema, { status: z.literal("preview") }),
 	z.extend(moveDataSchema, { status: z.literal("pending") }),
 	z.extend(moveDataSchema, { status: z.literal("committed"), receipt: receiptSchema }),
-	adjustmentIntentSchema.def.options[3],
+	z.extend(adjustmentIntentSchema.def.options[3], { draft: z.optional(moveDraftSchema) }),
 ]);
 type LocationMoveIntent = z.infer<typeof locationMoveIntentSchema>;
 
@@ -285,6 +287,22 @@ const registrationForm = (sku?: string, displayName?: string): Block => ({
 	],
 	submit: { label: "Register SKU for Inventory", action_id: "register_sku" },
 });
+
+type SelectOption = { label: string; value: string };
+function locationMoveForm(locations: SelectOption[], skus: SelectOption[], fields: {
+	originLocationId: string; destinationLocationId: string; skuId: string; quantity?: string;
+}): Block {
+	return {
+		type: "form", block_id: "location-move",
+		fields: [
+			selectField("from_location_id", "From location", locations, fields.originLocationId),
+			selectField("to_location_id", "To location", locations, fields.destinationLocationId),
+			selectField("sku_id", "Registered SKU", skus, fields.skuId),
+			{ ...textField("quantity_value", "Quantity"), initial_value: fields.quantity },
+		],
+		submit: { label: "Preview location move", action_id: "preview_location_move" },
+	};
+}
 
 const page = (blocks: Block[]): BlockResponse => ({ blocks: [{ type: "header", text: "Inventory" }, ...blocks] });
 const notice = (title: string, description: string) => page([{ type: "banner", variant: "alert", title, description }]);
@@ -657,7 +675,7 @@ async function executeLocationMoveConfirm(ctx: PluginContext, adminId: string, t
 			});
 			const raw = body as { commandId?: string };
 			if (raw?.commandId !== commandId) return null;
-			return { ok: res.ok, raw: body as any };
+			return { ok: res.ok, status: res.status, raw: body as any };
 		} catch { return null; }
 	};
 
@@ -688,6 +706,15 @@ async function executeLocationMoveConfirm(ctx: PluginContext, adminId: string, t
 			expectedArrivalDate: frozen.planningDate,
 		}, []);
 		if (!res) return render(ctx, adminId);
+		if (res.status === 409 && res.raw?.schema === "dinkuskit.inventory.command-result/v1" &&
+			res.raw.outcome === "rejected" && res.raw.code === "insufficient_available" && typeof res.raw.message === "string") {
+			// Create made no stock changes. Keep the form values, not a retryable command.
+			await updateKv({
+				status: "rejected", initiatingAdminId: frozen.initiatingAdminId, commandId: frozen.commandId,
+				code: res.raw.code, message: res.raw.message, draft: moveDraftSchema.parse(frozen),
+			});
+			return render(ctx, adminId);
+		}
 		if (!res.ok || res.raw?.outcome === "rejected") return fail(res.raw, "transfer_create_failed");
 		tid = res.raw?.transfer?.transferId;
 		tver = String(res.raw?.transfer?.version ?? "1");
@@ -811,6 +838,23 @@ twoButtons("confirm_opening_balance", "Confirm initial stock", opening.command.c
 			]);
 		}
 		if (move.status === "committed") return terminalPage("Location move committed", `Moved ${move.quantity.value} ${move.quantity.unit} to ${move.destinationLocationName}. Receipt ${move.receipt.receiptId}.`, "clear_location_move_result", move.commandId);
+		if (move.code === "insufficient_available" && move.draft) {
+			const { draft } = move;
+			try {
+				const { locations } = locationsSchema.parse(await api(ctx, session.token, session.siteId, "/v1/locations"));
+				const { skus } = managedSkuListSchema.parse(await api(ctx, session.token, session.siteId, "/v1/skus"));
+				const locationOptions = locations.map(location => ({ label: location.name, value: location.locationId }));
+				const skuOptions = skus.map(sku => ({ label: `${sku.displayName} (${sku.sku})`, value: sku.inventorySkuId }));
+				if ([draft.originLocationId, draft.destinationLocationId].every(id => locationOptions.some(option => option.value === id)) &&
+					skuOptions.some(option => option.value === draft.skuId)) {
+					return page([
+						{ type: "banner", variant: "alert", title: "Not enough stock to move", description: "No stock moved. Reduce the quantity or choose another source location, then preview the move again." },
+						locationMoveForm(locationOptions, skuOptions, { ...draft, quantity: draft.quantity.value }),
+						button("clear_location_move_result", "Back to Inventory", move.commandId),
+					]);
+				}
+			} catch { /* Keep the saved rejection visible if the choices cannot be loaded. */ }
+		}
 		return terminalPage("Location move rejected", `Rejected code: ${move.code}. ${move.message ?? ""}`, "clear_location_move_result", move.commandId, true);
 	}
 
@@ -991,12 +1035,9 @@ twoButtons("confirm_opening_balance", "Confirm initial stock", opening.command.c
 	if (locations.locations.length >= 2 && skuOptions.length > 0) {
 		const defaultFrom = activeLocation?.locationId ?? locations.locations[0].locationId;
 		const defaultTo = (locations.locations.find(l => l.locationId !== defaultFrom) ?? locations.locations[1]).locationId;
-		blocks.push({
-			type: "form",
-			block_id: "location-move",
-			fields: [selectField("from_location_id", "From location", locationOptions, defaultFrom), selectField("to_location_id", "To location", locationOptions, defaultTo), selectField("sku_id", "Registered SKU", skuOptions, selectedSkuId ?? skuOptions[0].value), textField("quantity_value", "Quantity")],
-			submit: { label: "Preview location move", action_id: "preview_location_move" },
-		});
+		blocks.push(locationMoveForm(locationOptions, skuOptions, {
+			originLocationId: defaultFrom, destinationLocationId: defaultTo, skuId: selectedSkuId ?? skuOptions[0].value,
+		}));
 	}
 
 	blocks.push(button("refresh", "Refresh Inventory"));
