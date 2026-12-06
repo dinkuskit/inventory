@@ -8,6 +8,7 @@ import test from "node:test";
 import {
 	createConfirmStockAdjustment,
 	createAdjustStock,
+	createExecuteStockTransferCommand,
 	createPreviewStockAdjustment,
 	createReadInventoryMutation,
 	createReadReceiptHistory,
@@ -153,6 +154,47 @@ function boundary(
 		}),
 	};
 }
+
+test("explains a shortage due to both order reservations and an outgoing transfer", async (t) => {
+	const filePath = await databasePath(t, "transfer-shortage");
+	const store = createLocalSqliteTestStore({ filePath });
+	t.after(() => store.close());
+	await seedStock(store, filePath);
+	await createFixtureLocation(store, { locationId: "location_south" });
+	const createTransfer = createExecuteStockTransferCommand({
+		store,
+		now: () => new Date("2026-08-29T11:00:00.000Z"),
+		createTransferId: () => "transfer_preview",
+		createTransferReference: () => "ST-PREVIEW",
+		createReceiptId: () => "rcpt_transfer_preview",
+	});
+	const transfer = await createTransfer({
+		schema: "dinkuskit.inventory.command/v1",
+		commandId: "cmd_transfer_preview",
+		type: "transfer.create",
+		context: { siteId: "site_test", poolId: "pool_test" },
+		payload: {
+			reference: null, originLocationId: "location_north", destinationLocationId: "location_south",
+			lines: [{ skuId: "sku_hat", quantity: { value: "1.5", unit: "each" } }],
+			note: null, expectedDispatchDate: "2026-09-01", expectedArrivalDate: "2026-09-03",
+		},
+		references: [], expectedVersions: [],
+	}, { principal });
+	assert.equal(transfer.outcome, "committed");
+	const operations = boundary(store, { confirmations: ["confirm_no_shortage", "confirm_transfer_shortage"] });
+	const balanced = await operations.preview(previewInput({ payload: { skuId: "sku_hat", delta: { value: "-0.5", unit: "each" } } }), { principal });
+	assert.equal(balanced.effect.balanceAfter.available.value, "0");
+	assert.deepEqual(balanced.warnings, []);
+	const short = await operations.preview(previewInput({ payload: { skuId: "sku_hat", delta: { value: "-1.25", unit: "each" } } }), { principal });
+	assert.equal(short.effect.balanceBefore.available.value, "0.5");
+	assert.equal(short.effect.balanceAfter.available.value, "-0.75");
+	assert.deepEqual(short.warnings, [{
+		code: "negative_available",
+		reserved: { value: "8", unit: "each" },
+		oversoldBy: { value: "0.75", unit: "each" },
+		message: "Reserved for orders: 8 units. Committed to outgoing transfers: 1.5 units. This adjustment will leave available stock 0.75 units short.",
+	}]);
+});
 
 test("previews and commits an allowed oversell with exact quantities and actor receipt", async (t) => {
 	const filePath = await databasePath(t, "oversell");
