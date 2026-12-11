@@ -412,6 +412,28 @@ test("a refused retry keeps the command pending unless the refusal proves nothin
 	}
 });
 
+test("resolve explains when Inventory is not ready without settling the pending command", async () => {
+	const stateHome = mkdtempSync(join(tmpdir(), "dinkus-inventory-state-"));
+	const commandId = await pendingAdjustment(stateHome);
+	const notReady = fakeService({ "POST /v1/stock/adjust/confirm": () => json(409, { error: "inventory_not_ready", connection: { status: "not_connected" }, message: "untrusted remote text" }) });
+	const retry = await run(["commands", "resolve", commandId, "--json"], { service: notReady, env: { XDG_STATE_HOME: stateHome } });
+	assert.equal(retry.code, EXIT.unavailable);
+	const document = oneJsonDocument(retry.stdout);
+	assert.equal(document.outcome, "unknown");
+	assert.equal(document.commandId, commandId);
+	assert.deepEqual(document.unknown, { reason: "http_409", next: `dinkus-inventory commands resolve ${commandId}` });
+	assert.match(retry.stderr, /Inventory is not ready.*original account's access token.*site is connected/);
+	assert.ok(retry.stderr.includes(document.unknown.next));
+	assert.doesNotMatch(retry.stderr, /untrusted remote text/);
+	assert.equal(await localState(stateHome, commandId), "pending");
+
+	const recovered = await run(["commands", "resolve", commandId, "--json"], { env: { XDG_STATE_HOME: stateHome } });
+	assert.equal(recovered.code, EXIT.ok);
+	assert.equal(oneJsonDocument(recovered.stdout).commandId, commandId);
+	assert.equal(recovered.calls[0].body, retry.calls[0].body);
+	assert.equal(await localState(stateHome, commandId), "closed");
+});
+
 test("a refused first send closes the record because nothing was committed", async () => {
 	const stateHome = mkdtempSync(join(tmpdir(), "dinkus-inventory-state-"));
 	const result = await run([...CONTEXT_FLAGS, ...adjust, "--no-input", "--confirm", "confirm_example", "--json"], {
