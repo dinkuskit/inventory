@@ -239,8 +239,8 @@ On a transport failure after send, the CLI:
 
 `commands resolve` reuses the exact frozen bytes and command ID. A terminal
 receipt or rejection closes the local pending record. A missing local envelope
-allows lookup but blocks replay; the CLI never fabricates a replacement
-command.
+blocks replay, and the current scaffold has no service-side lookup endpoint.
+The CLI never fabricates a replacement command.
 
 If the first response is lost, exact recovery resends the same confirmation,
 command ID, frozen contents, and principal context. Once the first valid
@@ -289,6 +289,11 @@ The envelope always contains `schema`, `command`, `outcome`, and resolved
 A preview uses `outcome: "preview"`, includes proposed effects, versions,
 expiry, and `confirmation`, and has no command ID or receipt. Read commands use
 `outcome: "ok"` and `data`.
+
+In the current scaffold, `commands show` and `commands resolve` on an already
+closed local record return the local summary under `data`, not a fresh mutation
+result. For a saved commit, the summary has the receipt ID at
+`.data.terminal.receiptId`, not `.receipt.receiptId`.
 
 `--plain` emits one record per line. Fields are ordered and documented per
 command as tab-separated `key=value` pairs; tabs, newlines, and backslashes in
@@ -355,8 +360,8 @@ Possessing the executable grants no pool, location, or mutation permission.
 
 ## Contract transcripts
 
-The following examples use fictional IDs. The stock read and opening-balance
-preview show excerpts of the wired CLI's JSON output; other fields are omitted.
+The following examples use fictional IDs. They show excerpts of the wired CLI's
+JSON output; other fields are omitted.
 
 ### Read one balance before the first count
 
@@ -465,8 +470,35 @@ dinkus-inventory commands show cmd_01JEXAMPLE0000000000000000 --json
 dinkus-inventory commands resolve cmd_01JEXAMPLE0000000000000000 --json
 ```
 
-Neither command creates a new business attempt. `resolve` can replay only the
-locally frozen original envelope under the original identity.
+Neither command creates a new business attempt. `show` reads only the local
+record. If `.data.state` is `pending`, `resolve` can replay the original frozen
+envelope under the same command ID. If the service returns a commit, that call
+exits `0` and returns the full receipt at `.receipt`.
+
+If the local record is already closed, `resolve` exits `0` without sending a
+request, even without an access token. Check `.data.terminal.outcome` for the
+saved result. For a saved commit, the reply looks like this (context and other
+summary fields omitted):
+
+```json
+{
+  "schema": "dinkuskit.inventory.cli/v1",
+  "command": "commands.resolve",
+  "outcome": "committed",
+  "commandId": "cmd_01JEXAMPLE0000000000000000",
+  "data": {
+    "command": "stock.adjust",
+    "state": "closed",
+    "terminal": {
+      "outcome": "committed",
+      "receiptId": "rcpt_01JEXAMPLE000000000000000"
+    }
+  }
+}
+```
+
+`show` returns the same saved summary with `outcome: "ok"`. To find the full
+receipt again, use `receipts list` for the affected pool and location.
 
 ## Acceptance checks for the executable slice
 
