@@ -203,10 +203,11 @@ export async function receiptsList(ctx) {
 	const locationId = ctx.config.resolve("location");
 	const history = await client.receipts(locationId);
 	const receipts = history.receipts ?? [];
+	const rows = table(["RECEIPT", "TYPE", "COMMITTED", "COMMAND"], receipts.map((receipt) => [receipt.receiptId, receipt.type, receipt.committedAt, receipt.commandId]));
 	return {
 		context: { ...context, locationId },
 		data: history,
-		human: table(["RECEIPT", "TYPE", "COMMITTED", "COMMAND"], receipts.map((receipt) => [receipt.receiptId, receipt.type, receipt.committedAt, receipt.commandId])),
+		human: history.next ? `${rows}\n\nShowing the latest ${receipts.length} receipts. Older receipts are not shown by this command.` : rows,
 		plain: receipts.map((receipt) => [["receiptId", receipt.receiptId], ["type", receipt.type], ["committedAt", receipt.committedAt], ["commandId", receipt.commandId]]),
 	};
 }

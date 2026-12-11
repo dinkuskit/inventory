@@ -108,7 +108,10 @@ dinkus-inventory commands resolve <command-id>
   adjustment, transfer, receiving, or fulfillment views, but never another
   ledger. A list explicitly selects one location or all locations within one
   pool; all locations is read-only and every returned receipt retains its
-  affected location.
+  affected location. Currently, `receipts list` shows up to the latest 50
+  receipts in the selected scope. When there are older receipts, the terminal
+  table says so and JSON includes a non-null `data.next`. The CLI does not yet
+  fetch older pages.
 - `commands show` reads the stored result for one command identity.
 
 ### Mutation commands
@@ -498,7 +501,8 @@ summary fields omitted):
 ```
 
 `show` returns the same saved summary with `outcome: "ok"`. To find the full
-receipt again, use `receipts list` for the affected pool and location.
+receipt again while it is still in the latest results, use `receipts list`
+for the affected pool and location.
 
 ## Acceptance checks for the executable slice
 
