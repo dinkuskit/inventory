@@ -281,16 +281,20 @@ export function createPreviewStockAdjustment(
 					commandId: null,
 				});
 				const zero: ExactQuantity = { value: "0", unit };
+				const shortage = nextAvailable.slice(1);
+				const outgoing = before.outgoingTransferCommitted.value;
 				const warnings = nextAvailable.startsWith("-")
 					? [
 							{
 								code: "negative_available" as const,
 								reserved: before.reserved,
 								oversoldBy: {
-									value: nextAvailable.slice(1),
+									value: shortage,
 									unit,
 								},
-								message: `${before.reserved.value} units are reserved for orders. This adjustment will oversell stock by ${nextAvailable.slice(1)} units.`,
+								message: outgoing === "0"
+									? `${before.reserved.value} units are reserved for orders. This adjustment will oversell stock by ${shortage} units.`
+									: `Reserved for orders: ${before.reserved.value} units. Committed to outgoing transfers: ${outgoing} units. This adjustment will leave available stock ${shortage} units short.`,
 							},
 						]
 					: [];

@@ -116,9 +116,11 @@ command names one explicit active location and permanent Inventory SKU, carries
 one non-zero signed exact delta and a mandatory note-only reason, and is bound
 to the previewed balance version. Five-minute preview shows before/after
 on-hand, reserved, outgoing-transfer, available, expected, and in-transit
-quantities plus an exact oversell warning;
-negative stock remains allowed. Commit changes only on-hand, preserves
-reserved, advances the version, and atomically creates one immutable receipt
+quantities plus the exact shortage when available stock goes negative. If
+outgoing transfers contribute, the warning shows the quantities reserved for
+orders and committed to transfers separately. Negative stock remains allowed.
+Commit changes only on-hand, preserves order reservations and outgoing transfer
+commitments, advances the version, and atomically creates one immutable receipt
 with the trusted signed-in actor. Exact retries recover the original durable
 result, changed contents conflict, stale previews reject, and corrections are
 new linked receipts rather than edits.
