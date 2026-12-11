@@ -106,6 +106,32 @@ test("manifest read_only commands perform no service or local state writes", asy
 	await check(spec.tree, []);
 });
 
+test("receipt lists label a truncated history only in human output", async (context) => {
+	const stateHome = mkdtempSync(join(tmpdir(), "inventory-receipt-list-"));
+	context.after(() => rmSync(stateHome, { recursive: true, force: true }));
+	const committedAt = "2026-01-01T12:05:00Z";
+	const receipts = Array.from({ length: 50 }, (_, index) => ({ receiptId: `receipt_${index}`, type: "stock.adjust", committedAt, commandId: `cmd_${index}` }));
+	const argv = [...CONTEXT_FLAGS, "receipts", "list"];
+	const runList = (next, flags = []) => run([...argv, ...flags], {
+		stateHome,
+		service: fakeService({ "GET /v1/receipts": () => json(200, { receipts, next }) }),
+	});
+	const next = { committedAt, receiptId: receipts.at(-1).receiptId };
+	const full = await runList(null);
+	const truncated = await runList(next);
+	assert.equal(full.code, EXIT.ok);
+	assert.equal(truncated.code, EXIT.ok);
+	assert.doesNotMatch(full.stdout, /Older receipts/);
+	assert.equal(truncated.stdout, `${full.stdout}\nShowing the latest 50 receipts. Older receipts are not shown by this command.\n`);
+	assert.equal(truncated.stderr, "");
+	const jsonOutput = await runList(next, ["--json"]);
+	assert.deepEqual(oneJsonDocument(jsonOutput.stdout).data, { receipts, next });
+	assert.equal(jsonOutput.stderr, "");
+	const plainOutput = await runList(next, ["--plain"]);
+	assert.equal(plainOutput.stdout, (await runList(null, ["--plain"])).stdout);
+	assert.equal(plainOutput.stderr, "");
+});
+
 test("help works at every depth and ignores other arguments", async () => {
 	for (const argv of [["--help"], ["stock", "--help"], ["stock", "adjust", "--help", "--not-a-flag"], ["help", "commands", "resolve"], ["transfers", "start", "-h"]]) {
 		const result = await run(argv);
