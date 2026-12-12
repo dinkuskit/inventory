@@ -502,7 +502,11 @@ summary fields omitted):
 
 `show` returns the same saved summary with `outcome: "ok"`. To find the full
 receipt again while it is still in the latest results, use `receipts list`
-for the affected pool and location.
+for the affected pool and location. Once the receipt falls out of that list,
+the CLI cannot retrieve it by ID or fetch an older page. If you need the full
+receipt for audit, keep the `.receipt` from the successful `--json` confirmation
+or from the `--json` resolve that first recovers a commit. Resolving an already
+closed command gives you the receipt ID, not another copy of the full receipt.
 
 ## Acceptance checks for the executable slice
 
