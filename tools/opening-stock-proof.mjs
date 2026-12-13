@@ -178,12 +178,11 @@ async function dispatchAdmin(body, user = adminUser) {
 }
 
 async function intentFingerprint() {
-	const row = await runtime.db.selectFrom("_plugin_storage").select(["data", "revision"])
-		.where("plugin_id", "=", "dinkus-inventory").where("collection", "=", "__kv")
-		.where("id", "=", "state:opening-balance-intent").executeTakeFirst();
+	const row = await runtime.db.selectFrom("options").select(["value", "revision"])
+		.where("name", "=", "plugin:dinkus-inventory:state:opening-balance-intent").executeTakeFirst();
 	if (!row) throw new Error("Actual adjustment intent missing at proof boundary");
 	// Hash the transaction state in memory; never log or persist its confirmation.
-	return { revision: row.revision, sha256: createHash("sha256").update(row.data).digest("hex") };
+	return { revision: row.revision, sha256: createHash("sha256").update(row.value).digest("hex") };
 }
 
 async function canonicalSnapshot(locationId, skuId) {
@@ -214,8 +213,7 @@ try {
  if (registration.outcome !== 'registered') throw new Error('Identity-only registration failed');
  const settings = createSettingsAccess(new OptionsRepository(runtime.db), 'dinkus-inventory', manifest.admin.settingsSchema);
  await settings.set('connectionSession', JSON.stringify({ phase: 'token', token: serviceToken, expiresAt: Date.now() + 86400000 }));
- const stamp = new Date().toISOString();
- await runtime.db.insertInto('_plugin_storage').values(Object.entries({ 'state:site-id': principal.siteId, 'state:selected-location': locationId, 'state:selected-sku': skuId }).map(([id, value]) => ({ plugin_id: 'dinkus-inventory', collection: '__kv', id, data: JSON.stringify(value), revision: crypto.randomUUID(), created_at: stamp, updated_at: stamp }))).execute();
+ await runtime.db.insertInto('options').values(Object.entries({ 'state:site-id': principal.siteId, 'state:selected-location': locationId, 'state:selected-sku': skuId }).map(([id, value]) => ({ name: `plugin:dinkus-inventory:${id}`, value: JSON.stringify(value), revision: crypto.randomUUID() }))).execute();
  const initial = await canonicalSnapshot(locationId, skuId);
  if (initial.balance !== null) throw new Error('Proof must begin without seeded stock');
  const first = blocksOf(await dispatchAdmin({ type: 'page_load', page: '/inventory' }));

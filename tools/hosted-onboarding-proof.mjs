@@ -193,7 +193,7 @@ const action = (action_id, override) => invoke({ type: "block_action", action_id
 const submit = (action_id, values) => invoke({ type: "form_submit", action_id, values });
 async function reinstall() {
 	await runtime.db.deleteFrom("_plugin_storage").where("plugin_id", "=", manifest.id).execute();
-	await runtime.db.deleteFrom("options").where("name", "=", `plugin:${manifest.id}:settings:connectionSession`).execute();
+	await runtime.db.deleteFrom("options").where("name", "like", `plugin:${manifest.id}:%`).execute();
 }
 function latestConnection() { return [...transactions.values()].at(-1); }
 async function signIn(account = fixtureAccount) {

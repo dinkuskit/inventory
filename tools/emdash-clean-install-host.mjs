@@ -293,8 +293,13 @@ export async function startCleanInstallHost({ siteDir, repoRoot, proofTransport 
 						let optionNames = [];
 						let kvIds = [];
 						try {
-							optionNames = db.prepare("SELECT name FROM options WHERE name LIKE ?").all(`plugin:${PLUGIN_ID}:%`).map(row => row.name);
-							kvIds = db.prepare("SELECT id FROM _plugin_storage WHERE plugin_id = ? AND collection = '__kv'").all(PLUGIN_ID).map(row => row.id);
+							const pluginPrefix = `plugin:${PLUGIN_ID}:`;
+							optionNames = db.prepare("SELECT name FROM options WHERE name LIKE ?").all(`${pluginPrefix}%`).map(row => row.name);
+							const legacyKvIds = db.prepare("SELECT id FROM _plugin_storage WHERE plugin_id = ? AND collection = '__kv'").all(PLUGIN_ID).map(row => row.id);
+							const sharedKvIds = optionNames
+								.map(name => name.slice(pluginPrefix.length))
+								.filter(key => !key.startsWith("settings:"));
+							kvIds = [...new Set([...sharedKvIds, ...legacyKvIds])];
 						} finally {
 							db.close();
 						}

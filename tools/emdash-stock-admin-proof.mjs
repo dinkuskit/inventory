@@ -163,7 +163,7 @@ const adminUser = {
 async function dispatchAdmin(body, user = adminUser) {
 	const req = new Request("http://localhost:4321/_emdash/api/plugins/dinkus-inventory/admin", {
 		method: "POST",
-		headers: { "Content-Type": "application/json" },
+		headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
 		body: JSON.stringify(body),
 	});
 	const res = await dispatchPluginApiRequest({
@@ -178,12 +178,11 @@ async function dispatchAdmin(body, user = adminUser) {
 }
 
 async function intentFingerprint() {
-	const row = await runtime.db.selectFrom("_plugin_storage").select(["data", "revision"])
-		.where("plugin_id", "=", "dinkus-inventory").where("collection", "=", "__kv")
-		.where("id", "=", "state:stock-adjustment-intent").executeTakeFirst();
+	const row = await runtime.db.selectFrom("options").select(["value", "revision"])
+		.where("name", "=", "plugin:dinkus-inventory:state:stock-adjustment-intent").executeTakeFirst();
 	if (!row) throw new Error("Actual adjustment intent missing at proof boundary");
 	// Hash the transaction state in memory; never log or persist its confirmation.
-	return { revision: row.revision, sha256: createHash("sha256").update(row.data).digest("hex") };
+	return { revision: row.revision, sha256: createHash("sha256").update(row.value).digest("hex") };
 }
 
 async function canonicalSnapshot(locationId, skuId) {
@@ -269,38 +268,26 @@ try {
 		JSON.stringify({ phase: "token", token: serviceToken, expiresAt: Date.now() + 86400000 })
 	);
 
-	// Configure plugin state in EmDash _plugin_storage table
+	// Configure plugin state in EmDash shared options KV store (EmDash 1.5+)
 	await runtime.db
-		.insertInto("_plugin_storage")
+		.insertInto("options")
 		.values([
 			// This component fixture intentionally starts with an existing public
 			// synthetic site binding matching its signed service principal.
 			{
-				plugin_id: "dinkus-inventory",
-				collection: "__kv",
-				id: "state:site-id",
-				data: JSON.stringify(principal.siteId),
+				name: "plugin:dinkus-inventory:state:site-id",
+				value: JSON.stringify(principal.siteId),
 				revision: "rev_site_01",
-				created_at: new Date().toISOString(),
-				updated_at: new Date().toISOString(),
 			},
 			{
-				plugin_id: "dinkus-inventory",
-				collection: "__kv",
-				id: "state:selected-location",
-				data: JSON.stringify(locationId),
+				name: "plugin:dinkus-inventory:state:selected-location",
+				value: JSON.stringify(locationId),
 				revision: "rev_loc_01",
-				created_at: new Date().toISOString(),
-				updated_at: new Date().toISOString(),
 			},
 			{
-				plugin_id: "dinkus-inventory",
-				collection: "__kv",
-				id: "state:selected-sku",
-				data: JSON.stringify(PROOF_SKU),
+				name: "plugin:dinkus-inventory:state:selected-sku",
+				value: JSON.stringify(PROOF_SKU),
 				revision: "rev_sku_01",
-				created_at: new Date().toISOString(),
-				updated_at: new Date().toISOString(),
 			},
 		])
 		.execute();
@@ -321,12 +308,20 @@ try {
 
 	// Step 4: Auditing plugin KV storage
 	console.log("\n[Step 4] Auditing plugin KV storage...");
-	const rows = await runtime.db
+	const optionRows = await runtime.db
+		.selectFrom("options")
+		.select("name")
+		.where("name", "like", "plugin:dinkus-inventory:%")
+		.execute();
+	const legacyRows = await runtime.db
 		.selectFrom("_plugin_storage")
 		.select("id")
 		.where("plugin_id", "=", "dinkus-inventory")
 		.execute();
-	const storedKeys = rows.map((r) => r.id);
+	const storedKeys = [
+		...optionRows.map((r) => r.name.slice("plugin:dinkus-inventory:".length)),
+		...legacyRows.map((r) => r.id),
+	];
 	for (const key of storedKeys) {
 		if (key.includes("balance") || key.includes("quantity") || key.includes("ledger")) {
 			throw new Error(`Storage audit failed: balance stored in key ${key}`);
