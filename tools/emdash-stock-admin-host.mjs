@@ -6,6 +6,9 @@ registerHooks({
 		if (specifier === "virtual:emdash/config") {
 			return { url: "data:text/javascript,export default {}", shortCircuit: true };
 		}
+		if (specifier === "virtual:emdash/build") {
+			return { url: "data:text/javascript,export const buildTime = 0; export const devServer = false;", shortCircuit: true };
+		}
 		return nextResolve(specifier, context);
 	},
 	load(url, context, nextLoad) {
