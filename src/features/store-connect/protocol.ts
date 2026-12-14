@@ -1,4 +1,4 @@
-import * as z from "zod/mini";
+import * as z from "./schema.ts";
 
 export const STORE_CONNECT_CLIENT_ID = "dinkus-inventory-emdash";
 export const STORE_CONNECT_SERVICE = "inventory";
@@ -10,7 +10,9 @@ export const STORE_CONNECT_CALLBACK_PATH = "/_emdash/admin/plugins/dinkus-invent
 export const STORE_CONNECT_PROOF_PATH = "/_emdash/api/plugins/dinkus-inventory/store-proof";
 export const STORE_CONNECT_VERIFICATION_PATH = "/account/connect";
 
-const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+function isLoopbackHost(h: string): boolean {
+	return h === "localhost" || h === "127.0.0.1" || h === "[::1]" || h === "::1";
+}
 
 export class StoreConnectError extends Error {
 	readonly code:
@@ -28,7 +30,7 @@ export class StoreConnectError extends Error {
 	}
 }
 
-export const proofReceiptSchema = z.strictObject({
+export const proofReceiptSchema = /*#__PURE__*/ z.lazy(() => z.strictObject({
 	version: z.literal(STORE_CONNECT_PROOF_VERSION),
 	connection_id: z.string().check(z.trim(), z.minLength(1), z.maxLength(200)),
 	challenge: z.string().check(z.trim(), z.minLength(1), z.maxLength(200)),
@@ -39,10 +41,10 @@ export const proofReceiptSchema = z.strictObject({
 	callback_uri: z.string().check(z.url()),
 	code_challenge: z.string().check(z.trim(), z.minLength(1), z.maxLength(200)),
 	expires_at: z.number().check(z.int(), z.positive()),
-});
+}));
 export type ProofReceipt = z.infer<typeof proofReceiptSchema>;
 
-export const startRequestSchema = z.strictObject({
+export const startRequestSchema = /*#__PURE__*/ z.lazy(() => z.strictObject({
 	protocol_version: z.literal(STORE_CONNECT_PROTOCOL_VERSION),
 	client_id: z.literal(STORE_CONNECT_CLIENT_ID),
 	service: z.literal(STORE_CONNECT_SERVICE),
@@ -50,10 +52,10 @@ export const startRequestSchema = z.strictObject({
 	callback_uri: z.string().check(z.url()),
 	code_challenge: z.string().check(z.trim(), z.minLength(1), z.maxLength(200)),
 	code_challenge_method: z.literal("S256"),
-});
+}));
 export type StoreConnectStartRequest = z.infer<typeof startRequestSchema>;
 
-export const startResponseSchema = z.strictObject({
+export const startResponseSchema = /*#__PURE__*/ z.lazy(() => z.strictObject({
 	protocol_version: z.literal(STORE_CONNECT_PROTOCOL_VERSION),
 	connection_id: z.string().check(z.trim(), z.minLength(1), z.maxLength(200)),
 	challenge: z.string().check(z.trim(), z.minLength(1), z.maxLength(200)),
@@ -62,28 +64,28 @@ export const startResponseSchema = z.strictObject({
 	expires_in: z.number().check(z.int(), z.positive(), z.maximum(STORE_CONNECT_MAX_LIFETIME_SECONDS)),
 	expires_at: z.number().check(z.int(), z.positive()),
 	interval: z.number().check(z.int(), z.positive(), z.maximum(60)),
-});
+}));
 export type StoreConnectStartResponse = z.infer<typeof startResponseSchema>;
 
-export const tokenRequestSchema = z.strictObject({
+export const tokenRequestSchema = /*#__PURE__*/ z.lazy(() => z.strictObject({
 	client_id: z.literal(STORE_CONNECT_CLIENT_ID),
 	connection_id: z.string().check(z.trim(), z.minLength(1), z.maxLength(200)),
 	code_verifier: z.string().check(z.trim(), z.minLength(43), z.maxLength(128)),
-});
+}));
 
-export const tokenPendingSchema = z.strictObject({
+export const tokenPendingSchema = /*#__PURE__*/ z.lazy(() => z.strictObject({
 	error: z.literal("authorization_pending"),
 	interval: z.optional(z.number().check(z.int(), z.positive(), z.maximum(60))),
-});
+}));
 
-export const tokenSuccessSchema = z.strictObject({
+export const tokenSuccessSchema = /*#__PURE__*/ z.lazy(() => z.strictObject({
 	access_token: z.string().check(z.minLength(1)),
 	token_type: z.literal("Bearer"),
 	expires_in: z.number().check(z.int(), z.positive()),
 	site_id: z.string().check(z.trim(), z.minLength(1), z.maxLength(200)),
-});
+}));
 
-export const tokenFailureSchema = z.strictObject({
+export const tokenFailureSchema = /*#__PURE__*/ z.lazy(() => z.strictObject({
 	error: z.enum([
 		"access_denied",
 		"expired_token",
@@ -94,7 +96,7 @@ export const tokenFailureSchema = z.strictObject({
 		"ownership_conflict",
 		"proof_mismatch",
 	]),
-});
+}));
 
 function bytesToBase64Url(bytes: Uint8Array): string {
 	let binary = "";
@@ -106,7 +108,7 @@ export function canonicalizeSiteOrigin(raw: string, options: { allowLoopback?: b
 	let parsed: URL;
 	try { parsed = new URL(raw); } catch { throw new StoreConnectError("invalid_site_origin"); }
 	if (parsed.username || parsed.password || parsed.search || parsed.hash) throw new StoreConnectError("invalid_site_origin");
-	const loopback = LOOPBACK_HOSTS.has(parsed.hostname);
+	const loopback = isLoopbackHost(parsed.hostname);
 	if (parsed.protocol === "https:") return parsed.origin;
 	if (parsed.protocol === "http:" && loopback && options.allowLoopback) return parsed.origin;
 	throw new StoreConnectError("invalid_site_origin");
@@ -196,7 +198,7 @@ export function assertStartResponseBounds(response: StoreConnectStartResponse, n
 	return response.expires_at;
 }
 
-export const challengeSessionSchema = z.strictObject({
+export const challengeSessionSchema = /*#__PURE__*/ z.lazy(() => z.strictObject({
 	protocolVersion: z.literal(STORE_CONNECT_PROTOCOL_VERSION),
 	phase: z.literal("challenge"),
 	connectionId: z.string().check(z.minLength(1)),
@@ -211,22 +213,22 @@ export const challengeSessionSchema = z.strictObject({
 	siteOrigin: z.string().check(z.url()),
 	callbackUri: z.string().check(z.url()),
 	codeChallenge: z.string().check(z.minLength(1)),
-});
+}));
 
-export const tokenSessionSchema = z.strictObject({
+export const tokenSessionSchema = /*#__PURE__*/ z.lazy(() => z.strictObject({
 	phase: z.literal("token"),
 	protocolVersion: z.literal(STORE_CONNECT_PROTOCOL_VERSION),
 	token: z.string().check(z.minLength(1)),
 	siteId: z.string().check(z.minLength(1), z.maxLength(200)),
 	expiresAt: z.number().check(z.int(), z.positive()),
-});
+}));
 
-export const storeConnectSessionSchema = z.discriminatedUnion("phase", [challengeSessionSchema, tokenSessionSchema]);
+export const storeConnectSessionSchema = /*#__PURE__*/ z.lazy(() => z.discriminatedUnion("phase", [challengeSessionSchema, tokenSessionSchema]));
 export type StoreConnectSession = z.infer<typeof storeConnectSessionSchema>;
 
 // Current-main OAuth device sign-in shape. Store Connect does not resume it;
 // the plugin must clear it before parsing the challenge/token union.
-export const legacyDeviceSessionSchema = z.object({
+export const legacyDeviceSessionSchema = /*#__PURE__*/ z.lazy(() => z.object({
 	phase: z.literal("device"),
 	deviceCode: z.string(),
 	userCode: z.string(),
@@ -234,7 +236,7 @@ export const legacyDeviceSessionSchema = z.object({
 	expiresAt: z.number(),
 	interval: z.number(),
 	nextPoll: z.number(),
-});
+}));
 
 export type StoredConnectionSession =
 	| { kind: "current"; session: StoreConnectSession }
