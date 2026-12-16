@@ -1,6 +1,7 @@
 import {
 	COMMAND_RESULT_SCHEMA,
 	RECEIPT_SCHEMA,
+	assertBalanceConservationInvariant,
 	normalizeCommandPrincipal,
 	type BalanceRecord,
 	type CommandPrincipal,
@@ -165,6 +166,9 @@ export function executeAdjustStockInTransaction(
 		skuId: command.payload.skuId,
 	};
 	const before = transaction.getBalance(key);
+	if (before !== null) {
+		assertBalanceConservationInvariant(before);
+	}
 	if (before === null || !before.hasStockHistory) {
 		return durableRejection(
 			transaction,
@@ -177,7 +181,10 @@ export function executeAdjustStockInTransaction(
 	if (
 		before.onHand.unit !== command.payload.delta.unit ||
 		before.reserved.unit !== command.payload.delta.unit ||
-		before.available.unit !== command.payload.delta.unit
+		before.outgoingTransferCommitted.unit !== command.payload.delta.unit ||
+		before.available.unit !== command.payload.delta.unit ||
+		before.expected.unit !== command.payload.delta.unit ||
+		before.inTransit.unit !== command.payload.delta.unit
 	) {
 		return durableRejection(
 			transaction,
@@ -218,6 +225,7 @@ export function executeAdjustStockInTransaction(
 		version: incrementVersion(before.version),
 		hasStockHistory: true,
 	};
+	assertBalanceConservationInvariant(after);
 	const zero = { value: "0", unit };
 	const receipt: StockAdjustmentReceiptV2 = {
 		schema: RECEIPT_SCHEMA,

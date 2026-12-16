@@ -2,6 +2,7 @@ import {
 	COMMAND_RESULT_SCHEMA,
 	OPENING_BALANCE_TYPE,
 	RECEIPT_SCHEMA,
+	assertBalanceConservationInvariant,
 	digestCommand,
 	normalizeCommandPrincipal,
 	normalizeSetOpeningBalanceCommand,
@@ -193,6 +194,9 @@ export function executeSetOpeningBalanceInTransaction(
 		skuId: command.payload.skuId,
 	};
 	const existingBalance = transaction.getBalance(key);
+	if (existingBalance !== null) {
+		assertBalanceConservationInvariant(existingBalance);
+	}
 	if (existingBalance?.hasStockHistory === true) {
 		const result = alreadySet(command.commandId);
 		transaction.storeRejection({
@@ -254,6 +258,7 @@ export function executeSetOpeningBalanceInTransaction(
 		version,
 		hasStockHistory: true,
 	};
+	assertBalanceConservationInvariant(balance);
 	const receipt: OpeningBalanceReceiptV2 = {
 		schema: RECEIPT_SCHEMA,
 		receiptId: receiptIdFrom(dependencies.createReceiptId),

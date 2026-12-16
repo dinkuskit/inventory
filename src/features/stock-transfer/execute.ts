@@ -141,8 +141,22 @@ function stateQuantitiesFor(
 	) {
 		return values;
 	}
+	if (
+		transfer.poolId !== poolId ||
+		transfer.originLocationId === transfer.destinationLocationId
+	) {
+		throw new Error("Stored stock transfer endpoints are inconsistent.");
+	}
 	for (const line of transfer.lines) {
-		values.set(planningKey(transfer.originLocationId, line.skuId), {
+		const originKey = planningKey(transfer.originLocationId, line.skuId);
+		const destinationKey = planningKey(
+			transfer.destinationLocationId,
+			line.skuId,
+		);
+		if (values.has(originKey) || values.has(destinationKey)) {
+			throw new Error("Stored stock transfer contains duplicate SKU lines.");
+		}
+		values.set(originKey, {
 			poolId,
 			locationId: transfer.originLocationId,
 			skuId: line.skuId,
@@ -155,7 +169,7 @@ function stateQuantitiesFor(
 			expected: "0",
 			inTransit: "0",
 		});
-		values.set(planningKey(transfer.destinationLocationId, line.skuId), {
+		values.set(destinationKey, {
 			poolId,
 			locationId: transfer.destinationLocationId,
 			skuId: line.skuId,
@@ -258,6 +272,9 @@ function transferBalanceChanges(
 		) continue;
 
 		const stored = transaction.getBalance(value);
+		if (stored !== null) {
+			assertBalanceConservationInvariant(stored);
+		}
 		const current = stored ?? baseBalance(value);
 		if (!assertStoredUnits(current, value.unit)) {
 			throw new Error("Stored transfer balance units are inconsistent.");
@@ -326,16 +343,23 @@ function transferBalanceChanges(
 	const warnings =
 		["created", "in_transit"].includes(after.status)
 			? after.lines.flatMap((line): readonly StockTransferWarning[] => {
+					const committedBalance = committedBalances.get(
+						planningKey(after.originLocationId, line.skuId),
+					);
 					const balance =
-						committedBalances.get(
-							planningKey(after.originLocationId, line.skuId),
-						) ??
+						committedBalance ??
 						transaction.getBalance({
 							poolId,
 							locationId: after.originLocationId,
 							skuId: line.skuId,
 						});
-					if (balance === null || !balance.available.value.startsWith("-")) {
+					if (balance === null) {
+						return [];
+					}
+					if (committedBalance === undefined) {
+						assertBalanceConservationInvariant(balance);
+					}
+					if (!balance.available.value.startsWith("-")) {
 						return [];
 					}
 					const oversoldBy = balance.available.value.slice(1);
@@ -424,12 +448,23 @@ function validateLines(
 				"A transfer quantity unit does not match its SKU.",
 			);
 		}
+		const origin = transaction.getBalance({
+			poolId: command.context.poolId,
+			locationId: fields.originLocationId,
+			skuId: line.skuId,
+		});
+		if (origin !== null) {
+			assertBalanceConservationInvariant(origin);
+		}
+		const destination = transaction.getBalance({
+			poolId: command.context.poolId,
+			locationId: fields.destinationLocationId,
+			skuId: line.skuId,
+		});
+		if (destination !== null) {
+			assertBalanceConservationInvariant(destination);
+		}
 		if (!isZero(line.quantity.value)) {
-			const origin = transaction.getBalance({
-				poolId: command.context.poolId,
-				locationId: fields.originLocationId,
-				skuId: line.skuId,
-			});
 			if (origin === null || !origin.hasStockHistory) {
 				return durableRejection(
 					transaction,
@@ -673,7 +708,7 @@ export function executeStockTransferCommandInTransaction(
 		before,
 		after,
 	);
-	// Plan first, then reject atomically before any balance or receipt is persisted.
+	// Plan first, then reject atomically before persisting a balance or receipt.
 	if (command.type !== CANCEL_STOCK_TRANSFER_TYPE &&
 		planning.effects.some((effect) =>
 			effect.locationId === after.originLocationId &&

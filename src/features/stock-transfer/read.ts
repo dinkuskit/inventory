@@ -1,5 +1,9 @@
 import type { InventoryStore } from "../../storage/inventory-store.ts";
-import { addExactDecimal } from "../../domain/exact-decimal.ts";
+import {
+	addExactDecimal,
+	compareExactDecimal,
+} from "../../domain/exact-decimal.ts";
+import { assertBalanceConservationInvariant } from "../../domain/opening-balance.ts";
 import {
 	STOCK_TRANSFER_LIST_RESULT_SCHEMA,
 	STOCK_TRANSFER_READ_RESULT_SCHEMA,
@@ -208,6 +212,9 @@ export function createReadStockTransfer(
 					transferId: query.transferId,
 				};
 		}
+		if (transfer.poolId !== query.poolId) {
+			throw new Error("Stored stock transfer pool is inconsistent.");
+		}
 		const lineStock = await Promise.all(
 			transfer.lines.map(async (line) => {
 				const [origin, destination] = await Promise.all([
@@ -222,6 +229,18 @@ export function createReadStockTransfer(
 						skuId: line.skuId,
 					}),
 				]);
+				if (origin !== null) {
+					assertBalanceConservationInvariant(origin);
+					if (origin.onHand.unit !== line.quantity.unit) {
+						throw new Error("Stored transfer balance units are inconsistent.");
+					}
+				}
+				if (destination !== null) {
+					assertBalanceConservationInvariant(destination);
+					if (destination.onHand.unit !== line.quantity.unit) {
+						throw new Error("Stored transfer balance units are inconsistent.");
+					}
+				}
 				const zero = { value: "0", unit: line.quantity.unit };
 				const originAvailable = origin?.available ?? zero;
 				const originMovable = {
@@ -245,9 +264,10 @@ export function createReadStockTransfer(
 					destinationOnHand: destination?.onHand ?? zero,
 					projectedOriginAvailable,
 					reservedForOrders: origin?.reserved ?? zero,
-					availability: projectedOriginAvailable.value.startsWith("-")
-						? "not_available" as const
-						: "available" as const,
+					availability:
+						compareExactDecimal(projectedOriginAvailable.value, "0") < 0
+							? ("not_available" as const)
+							: ("available" as const),
 				};
 			}),
 		);
