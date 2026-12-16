@@ -2,6 +2,7 @@ import {
 	COMMAND_RESULT_SCHEMA,
 	OPENING_BALANCE_PREVIEW_SCHEMA,
 	OPENING_BALANCE_TYPE,
+	assertBalanceConservationInvariant,
 	digestCommand,
 	digestCanonicalValue,
 	digestCommandPrincipal,
@@ -190,6 +191,9 @@ export function createPreviewOpeningBalance(
 			skuId: action.payload.skuId,
 		};
 		const observedBalance = await dependencies.store.readBalance(key);
+		if (observedBalance !== null) {
+			assertBalanceConservationInvariant(observedBalance);
+		}
 		const observedVersion = observedBalance?.version ?? "0";
 		const [confirmationDigest, actionDigest, principalDigest] =
 			await Promise.all([
@@ -214,6 +218,9 @@ export function createPreviewOpeningBalance(
 					throw new OpeningBalancePreviewError("sku_unit_mismatch");
 				}
 				const balance = transaction.getBalance(key);
+				if (balance !== null) {
+					assertBalanceConservationInvariant(balance);
+				}
 				if (balance?.hasStockHistory === true) {
 					throw new OpeningBalancePreviewError();
 				}
