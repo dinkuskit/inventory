@@ -1487,7 +1487,24 @@ export class LocalSqliteTestInventoryStore implements InventoryStore {
 	): Promise<readonly InventoryStockReceiptV2[]> {
 		const clauses = [
 			"json_extract(receipt_json, '$.context.poolId') = ?",
-			"json_extract(receipt_json, '$.type') IN ('stock.opening_balance', 'stock.adjust', 'transfer.create', 'transfer.update', 'transfer.cancel', 'transfer.dispatch', 'transfer.receive', 'transfer.reopen')",
+			`json_extract(receipt_json, '$.type') IN (
+				'stock.opening_balance',
+				'stock.adjust',
+				'stock.reserve',
+				'stock.release',
+				'stock.pack',
+				'stock.pack_all',
+				'stock.pack_some',
+				'stock.unpack',
+				'stock.deliver',
+				'stock.undo_deliver',
+				'transfer.create',
+				'transfer.update',
+				'transfer.cancel',
+				'transfer.dispatch',
+				'transfer.receive',
+				'transfer.reopen'
+			)`,
 		];
 		const bindings: Array<string | number> = [query.poolId];
 		if (query.locationId !== undefined) {
