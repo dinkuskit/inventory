@@ -1,3 +1,4 @@
+export * as storeConnectSchema from "./schema.ts";
 export {
 	STORE_CONNECT_CALLBACK_PATH,
 	STORE_CONNECT_CLIENT_ID,

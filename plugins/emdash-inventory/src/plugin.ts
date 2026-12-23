@@ -2,7 +2,6 @@ import type { SandboxedPlugin } from "emdash/plugin";
 import { pluginResponse } from "emdash/plugin";
 import type { PluginContext } from "emdash";
 import type { Block, BlockResponse } from "@emdash-cms/blocks/server";
-import * as z from "zod/mini";
 import {
 	STORE_CONNECT_CALLBACK_PATH,
 	STORE_CONNECT_CLIENT_ID,
@@ -24,6 +23,7 @@ import {
 	resumeActiveChallenge,
 	startRequestSchema,
 	startResponseSchema,
+	storeConnectSchema as z,
 	tokenFailureSchema,
 	tokenPendingSchema,
 	tokenSuccessSchema,
@@ -42,26 +42,6 @@ const APP_JSON = "application/json";
 // The proof host maps these declared origins to local fixtures; shop owners never configure them.
 const SERVICE = "https://inventory.dinkuskit.invalid";
 const WEBSITE = "https://accounts.dinkuskit.invalid";
-const id = z.string().check(z.minLength(1), z.maxLength(200));
-const qty = z.object({ value: z.string(), unit: z.string() });
-const locationsSchema = z.object({ locations: z.array(z.object({ name: z.string(), locationId: id })) });
-const cmdContext = z.object({ siteId: z.string(), poolId: z.string(), locationId: z.string() });
-const cmdRefs = z._default(z.array(z.object({ kind: z.string(), id: z.string() })), []);
-const cmdExpected = z.array(z.object({ skuId: z.string(), locationId: z.string(), version: z.string() }));
-const cmdReason = z.object({ code: z.string(), note: z.string() });
-const cmdConfirm = z.object({ value: z.string(), expiresAt: z.string() });
-const receiptSchema = z.object({ receiptId: z.string(), committedAt: z.string() });
-
-
-const intentSchema = z.discriminatedUnion("type", [
-	z.strictObject({ type: z.literal("create"), requestId: id, locationName: z.string().check(z.trim(), z.minLength(1), z.maxLength(200)) }),
-	z.strictObject({ type: z.literal("reconnect"), requestId: id, operationId: id }),
-]);
-const operationSchema = z.object({ operationId: id, poolId: id, locationName: z.string(), locationId: z.nullable(z.string()), status: z.enum(["pending", "ready", "failed"]), failureCode: z.nullable(z.string()) });
-const statusSchema = z.discriminatedUnion("status", [z.object({ status: z.literal("unconnected") }), z.object({ status: z.enum(["pending", "ready", "failed"]), operation: operationSchema })]);
-const managedSkuIdentitySchema = z.strictObject({ inventorySkuId: id, sku: z.string(), displayName: z.string() });
-const managedSkuSchema = z.extend(managedSkuIdentitySchema, { unit: z.literal("each") });
-const managedSkuListSchema = z.strictObject({ skus: z.array(managedSkuSchema) });
 type Session = StoreConnectSession;
 
 class InventoryApiError extends Error {
@@ -79,224 +59,297 @@ function isStockPreviewInputError(error: unknown): boolean {
 		(error.code === "invalid_request" || error.code === "invalid_command");
 }
 
-const previewEffectBalanceSchema = z.object({ onHand: qty, reserved: qty, available: qty, version: z.string() });
+function buildPluginSchemas() {
+	const id = z.lazy(() => z.string().check(z.minLength(1), z.maxLength(200)));
+	const qty = z.lazy(() => z.object({ value: z.string(), unit: z.string() }));
+	const locationsSchema = z.lazy(() => z.object({ locations: z.array(z.object({ name: z.string(), locationId: id })) }));
+	const cmdContext = z.lazy(() => z.object({ siteId: z.string(), poolId: z.string(), locationId: z.string() }));
+	const cmdRefs = z.lazy(() => z._default(z.array(z.object({ kind: z.string(), id: z.string() })), []));
+	const cmdExpected = z.lazy(() => z.array(z.object({ skuId: z.string(), locationId: z.string(), version: z.string() })));
+	const cmdReason = z.lazy(() => z.object({ code: z.string(), note: z.string() }));
+	const cmdConfirm = z.lazy(() => z.object({ value: z.string(), expiresAt: z.string() }));
+	const receiptSchema = z.lazy(() => z.object({ receiptId: z.string(), committedAt: z.string() }));
 
-const adjustmentWarningSchema = z.object({ code: z.literal("negative_available"), reserved: qty, oversoldBy: qty, message: z.string() });
+	const intentSchema = z.lazy(() => z.discriminatedUnion("type", [
+		z.strictObject({ type: z.literal("create"), requestId: id, locationName: z.string().check(z.trim(), z.minLength(1), z.maxLength(200)) }),
+		z.strictObject({ type: z.literal("reconnect"), requestId: id, operationId: id }),
+	]));
+	const operationSchema = z.lazy(() => z.object({ operationId: id, poolId: id, locationName: z.string(), locationId: z.nullable(z.string()), status: z.enum(["pending", "ready", "failed"]), failureCode: z.nullable(z.string()) }));
+	const statusSchema = z.lazy(() => z.discriminatedUnion("status", [z.object({ status: z.literal("unconnected") }), z.object({ status: z.enum(["pending", "ready", "failed"]), operation: operationSchema })]));
+	const managedSkuIdentitySchema = z.lazy(() => z.strictObject({ inventorySkuId: id, sku: z.string(), displayName: z.string() }));
+	const managedSkuSchema = z.lazy(() => z.extend(managedSkuIdentitySchema, { unit: z.literal("each") }));
+	const managedSkuListSchema = z.lazy(() => z.strictObject({ skus: z.array(managedSkuSchema) }));
 
-const adjustmentPreviewSchema = z.strictObject({
-	schema: z.literal("dinkuskit.inventory.stock-adjustment-preview/v1"),
-	type: z.literal("stock.adjust"),
-	context: z.strictObject({
-		siteId: z.string(),
-		poolId: z.string(),
-		locationId: z.string(),
-	}),
-	effect: z.strictObject({
-		skuId: z.string(),
-		locationId: z.string(),
-		onHandDelta: qty,
-		reservedDelta: qty,
-		balanceBefore: previewEffectBalanceSchema,
-		balanceAfter: previewEffectBalanceSchema,
-	}),
-	reason: z.strictObject({ note: z.string() }),
-	references: z._default(z.array(z.strictObject({ kind: z.string(), id: z.string() })), []),
-	warnings: z._default(z.array(adjustmentWarningSchema), []),
-	confirmation: z.strictObject({
-		value: z.string(),
-		expiresAt: z.string(),
-	}),
-});
+	const previewEffectBalanceSchema = z.lazy(() => z.object({ onHand: qty, reserved: qty, available: qty, version: z.string() }));
+	const adjustmentWarningSchema = z.lazy(() => z.object({ code: z.literal("negative_available"), reserved: qty, oversoldBy: qty, message: z.string() }));
 
-type AdjustmentPreview = z.infer<typeof adjustmentPreviewSchema>;
-
-const stockCommandSchema = z.strictObject({
-	schema: z.literal(CMD_SCHEMA),
-	commandId: z.string(),
-	type: z.literal("stock.adjust"),
-	context: z.strictObject({
-		siteId: z.string(),
-		poolId: z.string(),
-		locationId: z.string(),
-	}),
-	payload: z.object({
-		skuId: z.string(),
-		delta: z.strictObject({ value: z.string(), unit: z.string() }),
-	}),
-	reason: z.strictObject({ note: z.string() }),
-	references: z._default(z.array(z.strictObject({ kind: z.string(), id: z.string() })), []),
-	expectedVersions: z.array(z.strictObject({
-		skuId: z.string(),
-		locationId: z.string(),
-		version: z.string(),
-	})).check(z.minLength(1)),
-});
-
-type StockCommand = z.infer<typeof stockCommandSchema>;
-
-const adjustmentIntentSchema = z.discriminatedUnion("status", [
-	z.strictObject({
-		status: z.literal("preview"),
-		initiatingAdminId: id,
-		preview: adjustmentPreviewSchema,
-		command: stockCommandSchema,
-		expiresAt: z.number(),
-	}),
-	z.strictObject({
-		status: z.literal("pending"),
-		initiatingAdminId: id,
-		preview: adjustmentPreviewSchema,
-		command: stockCommandSchema,
-		expiresAt: z.number(),
-	}),
-	z.strictObject({
-		status: z.literal("committed"),
-		initiatingAdminId: id,
-		commandId: z.string(),
-		receipt: z.object({
-			receiptId: z.string(),
-			committedAt: z.string(),
+	const adjustmentPreviewSchema = z.lazy(() => z.strictObject({
+		schema: z.literal("dinkuskit.inventory.stock-adjustment-preview/v1"),
+		type: z.literal("stock.adjust"),
+		context: z.strictObject({
+			siteId: z.string(),
+			poolId: z.string(),
+			locationId: z.string(),
 		}),
-	}),
-	z.strictObject({
-		status: z.literal("rejected"),
+		effect: z.strictObject({
+			skuId: z.string(),
+			locationId: z.string(),
+			onHandDelta: qty,
+			reservedDelta: qty,
+			balanceBefore: previewEffectBalanceSchema,
+			balanceAfter: previewEffectBalanceSchema,
+		}),
+		reason: z.strictObject({ note: z.string() }),
+		references: z._default(z.array(z.strictObject({ kind: z.string(), id: z.string() })), []),
+		warnings: z._default(z.array(adjustmentWarningSchema), []),
+		confirmation: z.strictObject({
+			value: z.string(),
+			expiresAt: z.string(),
+		}),
+	}));
+
+	const stockCommandSchema = z.lazy(() => z.strictObject({
+		schema: z.literal(CMD_SCHEMA),
+		commandId: z.string(),
+		type: z.literal("stock.adjust"),
+		context: z.strictObject({
+			siteId: z.string(),
+			poolId: z.string(),
+			locationId: z.string(),
+		}),
+		payload: z.object({
+			skuId: z.string(),
+			delta: z.strictObject({ value: z.string(), unit: z.string() }),
+		}),
+		reason: z.strictObject({ note: z.string() }),
+		references: z._default(z.array(z.strictObject({ kind: z.string(), id: z.string() })), []),
+		expectedVersions: z.array(z.strictObject({
+			skuId: z.string(),
+			locationId: z.string(),
+			version: z.string(),
+		})).check(z.minLength(1)),
+	}));
+
+	const adjustmentIntentSchema = z.lazy(() => z.discriminatedUnion("status", [
+		z.strictObject({
+			status: z.literal("preview"),
+			initiatingAdminId: id,
+			preview: adjustmentPreviewSchema,
+			command: stockCommandSchema,
+			expiresAt: z.number(),
+		}),
+		z.strictObject({
+			status: z.literal("pending"),
+			initiatingAdminId: id,
+			preview: adjustmentPreviewSchema,
+			command: stockCommandSchema,
+			expiresAt: z.number(),
+		}),
+		z.strictObject({
+			status: z.literal("committed"),
+			initiatingAdminId: id,
+			commandId: z.string(),
+			receipt: z.object({
+				receiptId: z.string(),
+				committedAt: z.string(),
+			}),
+		}),
+		z.strictObject({
+			status: z.literal("rejected"),
+			initiatingAdminId: id,
+			commandId: z.string(),
+			code: z.string(),
+			message: z.optional(z.string()),
+		}),
+	]));
+
+	const openingEffectBalanceSchema = z.lazy(() => z.strictObject({
+		...previewEffectBalanceSchema.shape,
+		outgoingTransferCommitted: z.object({ value: z.string(), unit: z.string() }),
+		expected: z.object({ value: z.string(), unit: z.string() }),
+		inTransit: z.object({ value: z.string(), unit: z.string() }),
+	}));
+	const openingPreviewSchema = z.lazy(() => z.extend(z.omit(adjustmentPreviewSchema, { warnings: true }), {
+		schema: z.literal("dinkuskit.inventory.opening-balance-preview/v1"),
+		type: z.literal("stock.opening_balance"),
+		effect: z.extend(adjustmentPreviewSchema.shape.effect, { balanceBefore: openingEffectBalanceSchema, balanceAfter: openingEffectBalanceSchema }),
+		reason: z.strictObject({ code: z.string(), note: z.string() }),
+		warning: z.string(),
+	}));
+	const openingEligibilitySchema = z.lazy(() => z.object({
+		schema: z.literal("dinkuskit.inventory.opening-balance-eligibility-read-result/v1"),
+		key: z.object({ poolId: z.string(), skuId: z.string(), locationId: z.string() }),
+		eligibility: z.enum(["eligible", "history_exists"]),
+		location: z.object({ locationId: z.string(), status: z.literal("active") }),
+		balance: z.nullable(z.catchall(z.extend(openingEffectBalanceSchema, { hasStockHistory: z.boolean() }), z.unknown())),
+		hasStockHistory: z.boolean(),
+	}));
+	const openingCommandSchema = z.lazy(() => z.extend(stockCommandSchema, {
+		type: z.literal("stock.opening_balance"),
+		payload: z.strictObject({ skuId: z.string(), quantity: z.strictObject({ value: z.string(), unit: z.string() }) }),
+		reason: openingPreviewSchema.shape.reason,
+		expectedVersions: stockCommandSchema.shape.expectedVersions.check(z.length(1)),
+	}));
+	const openingProgressSchema = z.lazy(() => z.strictObject({ initiatingAdminId: id, preview: openingPreviewSchema, command: openingCommandSchema, expiresAt: z.number() }));
+	const openingIntentSchema = z.lazy(() => z.discriminatedUnion("status", [
+		z.extend(openingProgressSchema, { status: z.literal("preview") }),
+		z.extend(openingProgressSchema, { status: z.literal("pending") }),
+		adjustmentIntentSchema.def.options[2],
+		adjustmentIntentSchema.def.options[3],
+	]));
+
+	// Match the hosted /v1/skus/register text bounds before storing a command.
+	const registrationField = z.lazy(() => z.string().check(z.trim(), z.minLength(1), z.maxLength(200)));
+	const registrationFields = z.lazy(() => z.object({ sku: registrationField, displayNameIfNew: registrationField }));
+	const registrationBaseSchema = z.lazy(() => z.object({ initiatingAdminId: id, commandId: id }));
+	const registrationResultBaseSchema = z.lazy(() => z.object({ schema: z.optional(z.literal("dinkuskit.inventory.command-result/v1")), commandId: id }));
+	const registrationResultSchema = z.lazy(() => z.discriminatedUnion("outcome", [
+		z.extend(registrationResultBaseSchema, { outcome: z.enum(["registered", "existing"]), inventorySku: managedSkuIdentitySchema }),
+		z.extend(registrationResultBaseSchema, { outcome: z.literal("rejected"), code: z.string(), message: z.optional(z.string()) }),
+	]));
+	const registrationIntentSchema = z.lazy(() => z.discriminatedUnion("status", [
+		// A form from an older build may have omitted an untouched input. Read it for recovery only.
+		z.strictObject({ ...registrationBaseSchema.shape, status: z.literal("pending"), sku: z.optional(z.string()), displayNameIfNew: z.optional(z.string()) }),
+		z.strictObject({ ...registrationBaseSchema.shape, status: z.literal("committed"), inventorySku: managedSkuIdentitySchema }),
+		z.strictObject({ ...registrationBaseSchema.shape, status: z.literal("rejected"), code: z.string(), message: z.optional(z.string()) }),
+	]));
+
+	const canonicalStockAdjustmentResultSchema = z.lazy(() => z.discriminatedUnion("outcome", [
+		z.object({
+			schema: z.optional(z.literal("dinkuskit.inventory.command-result/v1")),
+			outcome: z.literal("committed"),
+			commandId: z.string(),
+			receipt: receiptSchema,
+		}),
+		z.object({
+			schema: z.optional(z.literal("dinkuskit.inventory.command-result/v1")),
+			outcome: z.literal("rejected"),
+			commandId: z.string(),
+			code: z.string(),
+			message: z.optional(z.string()),
+		}),
+	]));
+
+	const moveDraftSchema = z.lazy(() => z.object({
+		originLocationId: id,
+		destinationLocationId: id,
+		skuId: id,
+		quantity: qty,
+	}));
+	const moveDataSchema = z.lazy(() => z.extend(moveDraftSchema, {
 		initiatingAdminId: id,
-		commandId: z.string(),
-		code: z.string(),
-		message: z.optional(z.string()),
-	}),
-]);
+		commandId: id,
+		originLocationName: z.string(),
+		destinationLocationName: z.string(),
+		skuDisplayName: z.string(),
+		expiresAt: z.number(),
+		planningDate: z.optional(z.iso.date()),
+		transferId: z.optional(z.string()),
+		transferVersion: z.optional(z.string()),
+	}));
+	const locationMoveIntentSchema = z.lazy(() => z.discriminatedUnion("status", [
+		z.extend(moveDataSchema, { status: z.literal("preview") }),
+		z.extend(moveDataSchema, { status: z.literal("pending") }),
+		z.extend(moveDataSchema, { status: z.literal("committed"), receipt: receiptSchema }),
+		z.extend(adjustmentIntentSchema.def.options[3], { draft: z.optional(moveDraftSchema) }),
+	]));
 
-type AdjustmentIntent = z.infer<typeof adjustmentIntentSchema>;
+	const interactionSchema = z.lazy(() => z.union([
+		z.object({ type: z.literal("page_load"), page: z.literal("/inventory") }),
+		z.object({ type: z.literal("block_action"), action_id: z.string(), block_id: z.optional(z.string()), value: z.optional(z.unknown()) }),
+		z.object({ type: z.literal("form_submit"), action_id: z.string(), block_id: z.optional(z.string()), values: z.any() }),
+	]));
+	const errorBodySchema = z.lazy(() => z.object({ error: z.string(), message: z.optional(z.string()) }));
+	const operationsListSchema = z.lazy(() => z.object({ operations: z.array(operationSchema) }));
+	const connectionIdQuerySchema = z.lazy(() => z.object({ connection_id: registrationField }));
 
-const openingEffectBalanceSchema = z.strictObject({
- ...previewEffectBalanceSchema.shape,
- outgoingTransferCommitted: z.object({ value: z.string(), unit: z.string() }),
- expected: z.object({ value: z.string(), unit: z.string() }),
- inTransit: z.object({ value: z.string(), unit: z.string() }),
-});
-const openingPreviewSchema = z.extend(z.omit(adjustmentPreviewSchema, { warnings: true }), {
- schema: z.literal("dinkuskit.inventory.opening-balance-preview/v1"),
- type: z.literal("stock.opening_balance"),
- effect: z.extend(adjustmentPreviewSchema.shape.effect, { balanceBefore: openingEffectBalanceSchema, balanceAfter: openingEffectBalanceSchema }),
- reason: z.strictObject({ code: z.string(), note: z.string() }),
- warning: z.string(),
-});
-type OpeningPreview = z.infer<typeof openingPreviewSchema>;
+	return {
+		id,
+		qty,
+		locationsSchema,
+		cmdContext,
+		cmdRefs,
+		cmdExpected,
+		cmdReason,
+		cmdConfirm,
+		receiptSchema,
+		intentSchema,
+		operationSchema,
+		statusSchema,
+		managedSkuIdentitySchema,
+		managedSkuSchema,
+		managedSkuListSchema,
+		previewEffectBalanceSchema,
+		adjustmentWarningSchema,
+		adjustmentPreviewSchema,
+		stockCommandSchema,
+		adjustmentIntentSchema,
+		openingEffectBalanceSchema,
+		openingPreviewSchema,
+		openingEligibilitySchema,
+		openingCommandSchema,
+		openingProgressSchema,
+		openingIntentSchema,
+		registrationField,
+		registrationFields,
+		registrationBaseSchema,
+		registrationResultBaseSchema,
+		registrationResultSchema,
+		registrationIntentSchema,
+		canonicalStockAdjustmentResultSchema,
+		moveDraftSchema,
+		moveDataSchema,
+		locationMoveIntentSchema,
+		interactionSchema,
+		errorBodySchema,
+		operationsListSchema,
+		connectionIdQuerySchema,
+	};
+}
 
-const openingEligibilitySchema = z.object({
-	schema: z.literal("dinkuskit.inventory.opening-balance-eligibility-read-result/v1"),
-	key: z.object({ poolId: z.string(), skuId: z.string(), locationId: z.string() }),
-	eligibility: z.enum(["eligible", "history_exists"]),
-	location: z.object({ locationId: z.string(), status: z.literal("active") }),
-	balance: z.nullable(z.catchall(z.extend(openingEffectBalanceSchema, { hasStockHistory: z.boolean() }), z.unknown())),
-	hasStockHistory: z.boolean(),
-});
+type PluginSchemas = ReturnType<typeof buildPluginSchemas>;
+let cachedPluginSchemas: PluginSchemas | undefined;
+function schemas(): PluginSchemas {
+	return (cachedPluginSchemas ??= buildPluginSchemas());
+}
 
-const openingCommandSchema = z.extend(stockCommandSchema, {
- type: z.literal("stock.opening_balance"),
- payload: z.strictObject({ skuId: z.string(), quantity: z.strictObject({ value: z.string(), unit: z.string() }) }),
- reason: openingPreviewSchema.shape.reason,
- expectedVersions: stockCommandSchema.shape.expectedVersions.check(z.length(1)),
-});
-type OpeningCommand = z.infer<typeof openingCommandSchema>;
-const openingProgressSchema = z.strictObject({ initiatingAdminId: id, preview: openingPreviewSchema, command: openingCommandSchema, expiresAt: z.number() });
-const openingIntentSchema = z.discriminatedUnion("status", [
- z.extend(openingProgressSchema, { status: z.literal("preview") }),
- z.extend(openingProgressSchema, { status: z.literal("pending") }),
- adjustmentIntentSchema.def.options[2],
- adjustmentIntentSchema.def.options[3],
-]);
-type OpeningIntent = z.infer<typeof openingIntentSchema>;
+type AdjustmentPreview = z.infer<PluginSchemas["adjustmentPreviewSchema"]>;
+type StockCommand = z.infer<PluginSchemas["stockCommandSchema"]>;
+type AdjustmentIntent = z.infer<PluginSchemas["adjustmentIntentSchema"]>;
+type OpeningPreview = z.infer<PluginSchemas["openingPreviewSchema"]>;
+type OpeningCommand = z.infer<PluginSchemas["openingCommandSchema"]>;
+type OpeningIntent = z.infer<PluginSchemas["openingIntentSchema"]>;
+type RegistrationIntent = z.infer<PluginSchemas["registrationIntentSchema"]>;
+type LocationMoveIntent = z.infer<PluginSchemas["locationMoveIntentSchema"]>;
 
-// Match the hosted /v1/skus/register text bounds before storing a command.
-const registrationField = z.string().check(z.trim(), z.minLength(1), z.maxLength(200));
-const registrationFields = z.object({ sku: registrationField, displayNameIfNew: registrationField });
-const registrationBaseSchema = z.object({ initiatingAdminId: id, commandId: id });
-const registrationResultBaseSchema = z.object({ schema: z.optional(z.literal("dinkuskit.inventory.command-result/v1")), commandId: id });
-const registrationResultSchema = z.discriminatedUnion("outcome", [
- z.extend(registrationResultBaseSchema, { outcome: z.enum(["registered", "existing"]), inventorySku: managedSkuIdentitySchema }),
- z.extend(registrationResultBaseSchema, { outcome: z.literal("rejected"), code: z.string(), message: z.optional(z.string()) }),
-]);
-const registrationIntentSchema = z.discriminatedUnion("status", [
- // A form from an older build may have omitted an untouched input. Read it for recovery only.
- z.strictObject({ ...registrationBaseSchema.shape, status: z.literal("pending"), sku: z.optional(z.string()), displayNameIfNew: z.optional(z.string()) }),
- z.strictObject({ ...registrationBaseSchema.shape, status: z.literal("committed"), inventorySku: managedSkuIdentitySchema }),
- z.strictObject({ ...registrationBaseSchema.shape, status: z.literal("rejected"), code: z.string(), message: z.optional(z.string()) }),
-]);
-type RegistrationIntent = z.infer<typeof registrationIntentSchema>;
+function isConfirmationFailureCode(code: string): boolean {
+	return code === "confirmation_expired" ||
+		code === "confirmation_mismatch" ||
+		code === "confirmation_already_used" ||
+		code === "confirmation_not_found";
+}
 
-const canonicalStockAdjustmentResultSchema = z.discriminatedUnion("outcome", [
-	z.object({
-		schema: z.optional(z.literal("dinkuskit.inventory.command-result/v1")),
-		outcome: z.literal("committed"),
-		commandId: z.string(),
-		receipt: receiptSchema,
-	}),
-	z.object({
-		schema: z.optional(z.literal("dinkuskit.inventory.command-result/v1")),
-		outcome: z.literal("rejected"),
-		commandId: z.string(),
-		code: z.string(),
-		message: z.optional(z.string()),
-	}),
-]);
-
-const moveDraftSchema = z.object({
-	originLocationId: id,
-	destinationLocationId: id,
-	skuId: id,
-	quantity: qty,
-});
-const moveDataSchema = z.extend(moveDraftSchema, {
-	initiatingAdminId: id,
-	commandId: id,
-	originLocationName: z.string(),
-	destinationLocationName: z.string(),
-	skuDisplayName: z.string(),
-	expiresAt: z.number(),
-	planningDate: z.optional(z.iso.date()),
-	transferId: z.optional(z.string()),
-	transferVersion: z.optional(z.string()),
-});
-const locationMoveIntentSchema = z.discriminatedUnion("status", [
-	z.extend(moveDataSchema, { status: z.literal("preview") }),
-	z.extend(moveDataSchema, { status: z.literal("pending") }),
-	z.extend(moveDataSchema, { status: z.literal("committed"), receipt: receiptSchema }),
-	z.extend(adjustmentIntentSchema.def.options[3], { draft: z.optional(moveDraftSchema) }),
-]);
-type LocationMoveIntent = z.infer<typeof locationMoveIntentSchema>;
-
-const CONFIRMATION_FAILURE_CODES = new Set([
-	"confirmation_expired",
-	"confirmation_mismatch",
-	"confirmation_already_used",
-	"confirmation_not_found",
-]);
-
-const interactionSchema = z.union([
-	z.object({ type: z.literal("page_load"), page: z.literal("/inventory") }),
-	z.object({ type: z.literal("block_action"), action_id: z.string(), block_id: z.optional(z.string()), value: z.optional(z.unknown()) }),
-	z.object({ type: z.literal("form_submit"), action_id: z.string(), block_id: z.optional(z.string()), values: z.any() }),
-]);
-
-const btn = (action_id: string, label: string, value?: unknown) => ({ type: "button" as const, action_id, label, value: value !== undefined ? value : undefined });
-const button = (action_id: string, label: string, value?: unknown): Block => ({ type: "actions", elements: [btn(action_id, label, value)] });
-const twoButtons = (a1: string, l1: string, v1: unknown, a2: string, l2: string, v2: unknown): Block => ({ type: "actions", elements: [btn(a1, l1, v1), btn(a2, l2, v2)] });
-const terminalPage = (title: string, desc: string, clearAction: string, cmdId: string, alert?: boolean) => page([
-	{ type: "banner", ...(alert ? { variant: "alert" } : {}), title, description: desc },
-	twoButtons(clearAction, "Back to Inventory", cmdId, "refresh", "Refresh Inventory", undefined),
-]);
-const selectField = (action_id: string, label: string, options: any[], initial_value?: string) => ({ type: "select" as const, action_id, label, options, initial_value });
-const textField = (action_id: string, label: string) => ({ type: "text_input" as const, action_id, label });
-const registrationForm = (sku?: string, displayName?: string): Block => ({
-	type: "form", block_id: "register-sku",
-	fields: [
-		{ ...textField("sku", "Visible Commerce SKU"), initial_value: sku },
-		{ ...textField("display_name", "Display name"), initial_value: displayName },
-	],
-	submit: { label: "Register SKU for Inventory", action_id: "register_sku" },
-});
+function btn(action_id: string, label: string, value?: unknown) { return { type: "button" as const, action_id, label, value: value !== undefined ? value : undefined }; }
+function button(action_id: string, label: string, value?: unknown): Block { return { type: "actions", elements: [btn(action_id, label, value)] }; }
+function twoButtons(a1: string, l1: string, v1: unknown, a2: string, l2: string, v2: unknown): Block { return { type: "actions", elements: [btn(a1, l1, v1), btn(a2, l2, v2)] }; }
+function terminalPage(title: string, desc: string, clearAction: string, cmdId: string, isAlert?: boolean) {
+	return page([
+		{ type: "banner", ...(isAlert ? { variant: "alert" } : {}), title, description: desc },
+		twoButtons(clearAction, "Back to Inventory", cmdId, "refresh", "Refresh Inventory", undefined),
+	]);
+}
+function selectField(action_id: string, label: string, options: any[], initial_value?: string) { return { type: "select" as const, action_id, label, options, initial_value }; }
+function textField(action_id: string, label: string) { return { type: "text_input" as const, action_id, label }; }
+function registrationForm(sku?: string, displayName?: string): Block {
+	return {
+		type: "form", block_id: "register-sku",
+		fields: [
+			{ ...textField("sku", "Visible Commerce SKU"), initial_value: sku },
+			{ ...textField("display_name", "Display name"), initial_value: displayName },
+		],
+		submit: { label: "Register SKU for Inventory", action_id: "register_sku" },
+	};
+}
 
 type SelectOption = { label: string; value: string };
 function locationMoveForm(locations: SelectOption[], skus: SelectOption[], fields: {
@@ -314,9 +367,18 @@ function locationMoveForm(locations: SelectOption[], skus: SelectOption[], field
 	};
 }
 
-const page = (blocks: Block[]): BlockResponse => ({ blocks: [{ type: "header", text: "Inventory" }, ...blocks] });
-const notice = (title: string, description: string) => page([{ type: "banner", variant: "alert", title, description }]);
-const trial: Block = { type: "context", text: "Start your Inventory trial. No payment details are needed to connect or begin use." };
+function alert(title: string, description: string): Block { return { type: "banner", variant: "alert", title, description }; }
+function section(text: string): Block { return { type: "section", text }; }
+function context(text: string): Block { return { type: "context", text }; }
+function page(blocks: Block[]): BlockResponse { return { blocks: [{ type: "header", text: "Inventory" }, ...blocks] }; }
+function notice(title: string, description: string) { return page([alert(title, description)]); }
+const UNAVAILABLE_TITLE = "Connection could not be confirmed";
+const UNAVAILABLE_DESC = "Account or Inventory service is unavailable. Reload or retry safely; your original connection is preserved.";
+function unavailablePage() { return page([alert(UNAVAILABLE_TITLE, UNAVAILABLE_DESC), button("refresh", "Check status"), button("retry", "Retry connection")]); }
+const ADJ_ADMIN_TITLE = "Adjustment requires its originating administrator";
+const ADJ_LEGACY_DESC = "This adjustment is preserved safely. Resolve the existing legacy state before preparing another.";
+const SITE_IDENTITY_DESC = "The authoritative site identity did not match this signed-in session. Reconnect Inventory.";
+function trial(): Block { return context("Start your Inventory trial. No payment details are needed to connect or begin use."); }
 
 async function setKvKey(ctx: PluginContext, key: string, value: unknown) {
 	const cur = await ctx.kv.getVersioned<unknown>(key);
@@ -399,7 +461,7 @@ async function fetchJson(ctx: PluginContext, url: string, init?: RequestInit) {
 	return { response, body: await response.json() as unknown };
 }
 
-const apiHeaders = (token: string, siteId: string) => ({ Authorization: `Bearer ${token}`, "X-Inventory-Site": siteId, "Content-Type": APP_JSON });
+function apiHeaders(token: string, siteId: string) { return { Authorization: `Bearer ${token}`, "X-Inventory-Site": siteId, "Content-Type": APP_JSON }; }
 
 async function api(ctx: PluginContext, token: string, siteId: string, path: string, input?: unknown) {
 	const { response, body } = await fetchJson(ctx, SERVICE + path, {
@@ -409,7 +471,7 @@ async function api(ctx: PluginContext, token: string, siteId: string, path: stri
 	});
 	if (!response.ok) {
 		if (response.status === 401) throw new Error("sign_in_required");
-		const rejected = z.object({ error: z.string(), message: z.optional(z.string()) }).safeParse(body);
+		const rejected = schemas().errorBodySchema.safeParse(body);
 		if (rejected.success && [400, 403, 404, 409].includes(response.status)) throw new InventoryApiError(rejected.data.error, response.status);
 		throw new Error("Inventory request unavailable");
 	}
@@ -552,7 +614,7 @@ async function executeStockConfirm(
 ): Promise<BlockResponse> {
 	if (typeof targetCommandId !== "string" || !targetCommandId.trim()) return render(ctx, adminId);
 	const key = type === "adjustment" ? ADJ_KEY : OPEN_KEY;
-	const schema = type === "adjustment" ? adjustmentIntentSchema : openingIntentSchema;
+	const schema = type === "adjustment" ? schemas().adjustmentIntentSchema : schemas().openingIntentSchema;
 	const path = type === "adjustment" ? "/v1/stock/adjust/confirm" : "/v1/stock/opening/confirm";
 	const record = await ctx.kv.getVersioned<unknown>(key);
 	if (!record) return render(ctx, adminId);
@@ -587,7 +649,7 @@ async function executeStockConfirm(
 	} catch {
 		return render(ctx, adminId);
 	}
-	const canonical = canonicalStockAdjustmentResultSchema.safeParse(body);
+	const canonical = schemas().canonicalStockAdjustmentResultSchema.safeParse(body);
 	if (canonical.success) {
 		const res = canonical.data;
 		if (res.commandId !== frozen.command.commandId) return render(ctx, adminId);
@@ -599,8 +661,8 @@ async function executeStockConfirm(
 		return await render(ctx, adminId);
 	}
 	if (response.status === 409) {
-		const parsedError = z.object({ error: z.string(), message: z.optional(z.string()) }).safeParse(body);
-		if (parsedError.success && CONFIRMATION_FAILURE_CODES.has(parsedError.data.error) && revision) {
+		const parsedError = schemas().errorBodySchema.safeParse(body);
+		if (parsedError.success && isConfirmationFailureCode(parsedError.data.error) && revision) {
 			await ctx.kv.compareAndSet(key, revision, {
 				status: "rejected", initiatingAdminId: frozen.initiatingAdminId, commandId: frozen.command.commandId, code: parsedError.data.error, message: parsedError.data.message,
 			});
@@ -609,8 +671,8 @@ async function executeStockConfirm(
 	return render(ctx, adminId);
 }
 
-const executeAdjustmentConfirm = (ctx: PluginContext, adminId: string, token: string, siteId: string, id: unknown) => executeStockConfirm(ctx, adminId, token, siteId, id, "adjustment");
-const executeOpeningConfirm = (ctx: PluginContext, adminId: string, token: string, siteId: string, id: unknown) => executeStockConfirm(ctx, adminId, token, siteId, id, "opening");
+function executeAdjustmentConfirm(ctx: PluginContext, adminId: string, token: string, siteId: string, id: unknown) { return executeStockConfirm(ctx, adminId, token, siteId, id, "adjustment"); }
+function executeOpeningConfirm(ctx: PluginContext, adminId: string, token: string, siteId: string, id: unknown) { return executeStockConfirm(ctx, adminId, token, siteId, id, "opening"); }
 
 async function executeRegistration(
 	ctx: PluginContext,
@@ -621,10 +683,11 @@ async function executeRegistration(
 ): Promise<BlockResponse> {
 	const record = await ctx.kv.getVersioned<unknown>(SKU_REG_KEY);
 	if (!record) return render(ctx, adminId);
-	const parsed = registrationIntentSchema.safeParse(record.value);
+	const s = schemas();
+	const parsed = s.registrationIntentSchema.safeParse(record.value);
 	if (!parsed.success || parsed.data.status !== "pending" || parsed.data.commandId !== targetCommandId) return render(ctx, adminId);
 	requireOriginatingAdministrator(parsed.data.initiatingAdminId, adminId);
-	if (!registrationFields.safeParse(parsed.data).success) return render(ctx, adminId);
+	if (!s.registrationFields.safeParse(parsed.data).success) return render(ctx, adminId);
 	let response: Response;
 	let body: unknown;
 	try {
@@ -640,7 +703,7 @@ async function executeRegistration(
 	} catch {
 		return render(ctx, adminId);
 	}
-	const canonical = registrationResultSchema.safeParse(body);
+	const canonical = s.registrationResultSchema.safeParse(body);
 	const expectedStatus = canonical.success && canonical.data.outcome === "rejected" ? 409 : 200;
 	if (!canonical.success || response.status !== expectedStatus || canonical.data.commandId !== parsed.data.commandId) return render(ctx, adminId);
 	const next: RegistrationIntent = canonical.data.outcome === "rejected"
@@ -654,7 +717,8 @@ async function executeLocationMoveConfirm(ctx: PluginContext, adminId: string, t
 	if (typeof targetCommandId !== "string" || !targetCommandId.trim()) return render(ctx, adminId);
 	const record = await ctx.kv.getVersioned<any>(LOC_MOVE_KEY);
 	if (!record) return render(ctx, adminId);
-	const parsed = locationMoveIntentSchema.safeParse(record.value);
+	const s = schemas();
+	const parsed = s.locationMoveIntentSchema.safeParse(record.value);
 	if (!parsed.success) return render(ctx, adminId);
 	const intent = parsed.data;
 	requireOriginatingAdministrator(intent.initiatingAdminId, adminId);
@@ -721,7 +785,7 @@ async function executeLocationMoveConfirm(ctx: PluginContext, adminId: string, t
 			// Create made no stock changes. Keep the form values, not a retryable command.
 			await updateKv({
 				status: "rejected", initiatingAdminId: frozen.initiatingAdminId, commandId: frozen.commandId,
-				code: res.raw.code, message: res.raw.message, draft: moveDraftSchema.parse(frozen),
+				code: res.raw.code, message: res.raw.message, draft: s.moveDraftSchema.parse(frozen),
 			});
 			return render(ctx, adminId);
 		}
@@ -756,12 +820,13 @@ type StockPreviewDraft = {
 	quantity?: string;
 	note?: string;
 };
-const draftText = (value: unknown) => typeof value === "string" ? value : undefined;
+function draftText(value: unknown) { return typeof value === "string" ? value : undefined; }
 
 async function render(ctx: PluginContext, adminId: string, draft?: StockPreviewDraft): Promise<BlockResponse> {
+	const s = schemas();
 	if (await obsoleteSessionRevision(ctx)) {
 		return page([
-			{ type: "banner", variant: "alert", title: "Reconnect required", description: "This Inventory connection is from an obsolete development protocol. It is not reused or silently cleared. Discard only this connection session, then explicitly reconnect Inventory." },
+			alert("Reconnect required", "This Inventory connection is from an obsolete development protocol. It is not reused or silently cleared. Discard only this connection session, then explicitly reconnect Inventory."),
 			button("discard_obsolete_connection", "Discard obsolete connection"),
 		]);
 	}
@@ -769,8 +834,8 @@ async function render(ctx: PluginContext, adminId: string, draft?: StockPreviewD
 	if (!stored || stored.session.expiresAt <= Date.now()) {
 		if (stored?.session.phase === "challenge") await deleteProof(ctx, stored.session.connectionId);
 		return page([
-			{ type: "section", text: "Connect Inventory, then sign in or create your DinkusKit account and approve this site. Your stock stays in one Inventory operation." },
-			trial,
+			section("Connect Inventory, then sign in or create your DinkusKit account and approve this site. Your stock stays in one Inventory operation."),
+			trial(),
 			button("connect", "Connect Inventory"),
 		]);
 	}
@@ -778,30 +843,30 @@ async function render(ctx: PluginContext, adminId: string, draft?: StockPreviewD
 	if (session.phase === "challenge") {
 		if (session.initiatingAdminId !== adminId) {
 			return page([
-				{ type: "banner", variant: "alert", title: "Connect already started", description: "Another site administrator started this connection. The originating administrator must finish or let it expire." },
+				alert("Connect already started", "Another site administrator started this connection. The originating administrator must finish or let it expire."),
 				button("refresh", "Check status"),
 			]);
 		}
 		return page([
-			{ type: "section", text: "Sign in or create your DinkusKit account, then explicitly approve this site for Inventory." },
+			section("Sign in or create your DinkusKit account, then explicitly approve this site for Inventory."),
 			{ type: "actions", elements: [{ type: "link", label: "Approve this site", target: { kind: "external", url: session.verificationUri } }] },
 			button("check_sign_in", "I’ve approved this site — continue"),
-			{ type: "context", text: "Waiting for explicit merchant consent. Stock has not been provisioned yet. After approval you return to Inventory." },
+			context("Waiting for explicit merchant consent. Stock has not been provisioned yet. After approval you return to Inventory."),
 		]);
 	}
 
 	const registrationRaw = await ctx.kv.getVersioned<unknown>(SKU_REG_KEY);
 	if (registrationRaw) {
-		const registrationParsed = registrationIntentSchema.safeParse(registrationRaw.value);
+		const registrationParsed = s.registrationIntentSchema.safeParse(registrationRaw.value);
 		if (!registrationParsed.success) return notice("SKU registration requires its originating administrator", "The saved request is invalid. Contact support.");
 		const registration = registrationParsed.data;
 		if (registration.initiatingAdminId !== adminId) return notice("SKU registration belongs to another administrator", "The originating administrator must resolve this request.");
-		if (registration.status === "pending" && !registrationFields.safeParse(registration).success) return terminalPage(
+		if (registration.status === "pending" && !s.registrationFields.safeParse(registration).success) return terminalPage(
 			"SKU registration needs correction", "These SKU details could not be registered. Go back to Inventory and enter a SKU and display name, each no longer than 200 characters.",
 			"clear_registration_result", registration.commandId, true,
 		);
 		if (registration.status === "pending") return page([
-			{ type: "banner", variant: "alert", title: "SKU registration outcome unknown / pending", description: `Command ${registration.commandId} has an unconfirmed outcome. Retry safely.` },
+			alert("SKU registration outcome unknown / pending", `Command ${registration.commandId} has an unconfirmed outcome. Retry safely.`),
 			button("retry_registration", "Retry SKU registration", registration.commandId),
 		]);
 		if (registration.status === "committed") return terminalPage("SKU registered", `${registration.inventorySku.displayName} (${registration.inventorySku.sku}) is registered. Stock was unchanged.`, "clear_registration_result", registration.commandId);
@@ -810,17 +875,17 @@ async function render(ctx: PluginContext, adminId: string, draft?: StockPreviewD
 
 	const openingRaw = await ctx.kv.getVersioned<unknown>(OPEN_KEY);
 	if (openingRaw) {
-		const openingParsed = openingIntentSchema.safeParse(openingRaw.value);
+		const openingParsed = s.openingIntentSchema.safeParse(openingRaw.value);
 		if (!openingParsed.success) return notice("Opening stock requires its originating administrator", "This opening-stock request is preserved safely.");
 		const opening = openingParsed.data;
 		if (opening.initiatingAdminId !== adminId) return notice("Opening stock belongs to another administrator", "Only that administrator can change it.");
 		if (opening.status === "preview") return page([
-			{ type: "banner", variant: "alert", title: "Confirm initial stock", description: `SKU: ${opening.preview.effect.skuId} | Location: ${opening.preview.context.locationId} | On hand: ${opening.preview.effect.onHandDelta.value} ${opening.preview.effect.onHandDelta.unit}` },
-			{ type: "section", text: `${opening.preview.warning} Reason: ${opening.preview.reason.note}` },
-twoButtons("confirm_opening_balance", "Confirm initial stock", opening.command.commandId, "cancel_opening_balance", "Cancel", opening.command.commandId),
+			alert("Confirm initial stock", `SKU: ${opening.preview.effect.skuId} | Location: ${opening.preview.context.locationId} | On hand: ${opening.preview.effect.onHandDelta.value} ${opening.preview.effect.onHandDelta.unit}`),
+			section(`${opening.preview.warning} Reason: ${opening.preview.reason.note}`),
+			twoButtons("confirm_opening_balance", "Confirm initial stock", opening.command.commandId, "cancel_opening_balance", "Cancel", opening.command.commandId),
 		]);
 		if (opening.status === "pending") return page([
-			{ type: "banner", variant: "alert", title: "Initial stock outcome unknown / pending", description: `Command ${opening.command.commandId} was sent but the outcome is unconfirmed. Retry the original command safely.` },
+			alert("Initial stock outcome unknown / pending", `Command ${opening.command.commandId} was sent but the outcome is unconfirmed. Retry the original command safely.`),
 			button("retry_opening_balance", "Retry initial stock", opening.command.commandId),
 		]);
 		if (opening.status === "committed") return terminalPage("Initial stock committed", `Receipt: ${opening.receipt.receiptId}.`, "clear_opening_balance_result", opening.commandId);
@@ -829,7 +894,7 @@ twoButtons("confirm_opening_balance", "Confirm initial stock", opening.command.c
 
 	const moveRaw = await ctx.kv.getVersioned<any>(LOC_MOVE_KEY);
 	if (moveRaw) {
-		const moveParsed = locationMoveIntentSchema.safeParse(moveRaw.value);
+		const moveParsed = s.locationMoveIntentSchema.safeParse(moveRaw.value);
 		if (!moveParsed.success) return notice("Location move requires its originating administrator", "This move is preserved.");
 		const move = moveParsed.data;
 		if (move.initiatingAdminId !== adminId) return notice("Location move belongs to another administrator", "Only that administrator can change it.");
@@ -839,20 +904,20 @@ twoButtons("confirm_opening_balance", "Confirm initial stock", opening.command.c
 				return await render(ctx, adminId);
 			}
 			return page([
-				{ type: "banner", variant: "alert", title: "Confirm location move", description: `SKU: ${move.skuDisplayName} (${move.skuId}) | Quantity: ${move.quantity.value} ${move.quantity.unit}` },
-				{ type: "section", text: `Move ${move.quantity.value} ${move.quantity.unit} from ${move.originLocationName} to ${move.destinationLocationName}.` },
+				alert("Confirm location move", `SKU: ${move.skuDisplayName} (${move.skuId}) | Quantity: ${move.quantity.value} ${move.quantity.unit}`),
+				section(`Move ${move.quantity.value} ${move.quantity.unit} from ${move.originLocationName} to ${move.destinationLocationName}.`),
 				twoButtons("confirm_location_move", "Confirm location move", move.commandId, "cancel_location_move", "Cancel", move.commandId),
 			]);
 		}
 		if (move.status === "pending") {
 			if (!move.transferId && !move.planningDate) {
 				return page([
-					{ type: "banner", variant: "alert", title: "Location move needs review", description: "Original date missing. Check the ledger before moving this stock again." },
-					{ type: "context", text: `Command: ${move.commandId}:create` },
+					alert("Location move needs review", "Original date missing. Check the ledger before moving this stock again."),
+					context(`Command: ${move.commandId}:create`),
 				]);
 			}
 			return page([
-				{ type: "banner", variant: "alert", title: "Location move outcome unknown / pending", description: `Command ${move.commandId} is unconfirmed. Retry.` },
+				alert("Location move outcome unknown / pending", `Command ${move.commandId} is unconfirmed. Retry.`),
 				button("retry_location_move", "Retry move", move.commandId),
 			]);
 		}
@@ -860,14 +925,14 @@ twoButtons("confirm_opening_balance", "Confirm initial stock", opening.command.c
 		if (move.code === "insufficient_available" && move.draft) {
 			const { draft } = move;
 			try {
-				const { locations } = locationsSchema.parse(await api(ctx, session.token, session.siteId, "/v1/locations"));
-				const { skus } = managedSkuListSchema.parse(await api(ctx, session.token, session.siteId, "/v1/skus"));
+				const { locations } = s.locationsSchema.parse(await api(ctx, session.token, session.siteId, "/v1/locations"));
+				const { skus } = s.managedSkuListSchema.parse(await api(ctx, session.token, session.siteId, "/v1/skus"));
 				const locationOptions = locations.map(location => ({ label: location.name, value: location.locationId }));
 				const skuOptions = skus.map(sku => ({ label: `${sku.displayName} (${sku.sku})`, value: sku.inventorySkuId }));
 				if ([draft.originLocationId, draft.destinationLocationId].every(id => locationOptions.some(option => option.value === id)) &&
 					skuOptions.some(option => option.value === draft.skuId)) {
 					return page([
-						{ type: "banner", variant: "alert", title: "Not enough stock to move", description: "No stock moved. Reduce the quantity or choose another source location, then preview the move again." },
+						alert("Not enough stock to move", "No stock moved. Reduce the quantity or choose another source location, then preview the move again."),
 						locationMoveForm(locationOptions, skuOptions, { ...draft, quantity: draft.quantity.value }),
 						button("clear_location_move_result", "Back to Inventory", move.commandId),
 					]);
@@ -880,9 +945,9 @@ twoButtons("confirm_opening_balance", "Confirm initial stock", opening.command.c
 	// Check for active stock adjustment intent first
 	const intentRaw = await ctx.kv.getVersioned<unknown>(ADJ_KEY);
 	if (intentRaw) {
-		const intentParsed = adjustmentIntentSchema.safeParse(intentRaw.value);
+		const intentParsed = s.adjustmentIntentSchema.safeParse(intentRaw.value);
 		if (!intentParsed.success) {
-			return notice("Adjustment requires its originating administrator", "This adjustment is preserved safely. The administrator who created it must continue, or support must resolve legacy state.");
+			return notice(ADJ_ADMIN_TITLE, "This adjustment is preserved safely. The administrator who created it must continue, or support must resolve legacy state.");
 		}
 		const intent = intentParsed.data;
 		if (intent.initiatingAdminId !== adminId) {
@@ -897,42 +962,21 @@ twoButtons("confirm_opening_balance", "Confirm initial stock", opening.command.c
 					const p = intent.preview;
 					const deltaSign = Number(p.effect.onHandDelta.value) > 0 ? `+${p.effect.onHandDelta.value}` : p.effect.onHandDelta.value;
 					const blocks: Block[] = [
-						{
-							type: "banner",
-							variant: "alert",
-							title: `Confirm Stock Adjustment: ${deltaSign} ${p.effect.onHandDelta.unit}`,
-							description: `SKU: ${p.effect.skuId} | Location: ${p.context.locationId} | Note: ${p.reason.note}`,
-						},
-						{
-							type: "section",
-							text: `On Hand: ${p.effect.balanceBefore.onHand.value} -> ${p.effect.balanceAfter.onHand.value} ${p.effect.onHandDelta.unit} | Available: ${p.effect.balanceBefore.available.value} -> ${p.effect.balanceAfter.available.value} ${p.effect.onHandDelta.unit}`,
-						},
+						alert(
+							`Confirm Stock Adjustment: ${deltaSign} ${p.effect.onHandDelta.unit}`,
+							`SKU: ${p.effect.skuId} | Location: ${p.context.locationId} | Note: ${p.reason.note}`,
+						),
+						section(`On Hand: ${p.effect.balanceBefore.onHand.value} -> ${p.effect.balanceAfter.onHand.value} ${p.effect.onHandDelta.unit} | Available: ${p.effect.balanceBefore.available.value} -> ${p.effect.balanceAfter.available.value} ${p.effect.onHandDelta.unit}`),
 					];
 					if (p.warnings.length > 0) {
-						blocks.push({
-							type: "banner",
-							variant: "alert",
-							title: "Oversell Warning",
-							description: p.warnings[0].message,
-						});
+						blocks.push(alert("Oversell Warning", p.warnings[0].message));
 					}
-					blocks.push({
-						type: "actions",
-						elements: [
-							{ type: "button", action_id: "confirm_adjustment", label: "Confirm stock adjustment", value: intent.command.commandId },
-							{ type: "button", action_id: "cancel_adjustment", label: "Cancel", value: intent.command.commandId },
-						],
-					});
+					blocks.push(twoButtons("confirm_adjustment", "Confirm stock adjustment", intent.command.commandId, "cancel_adjustment", "Cancel", intent.command.commandId));
 					return page(blocks);
 			}
 		} else if (intent.status === "pending") {
 			return page([
-				{
-					type: "banner",
-					variant: "alert",
-					title: "Adjustment outcome unknown / pending",
-					description: `Command ${intent.command.commandId} was sent but the network outcome is unconfirmed. Retry safely to resolve the original command without double-adjusting.`,
-				},
+				alert("Adjustment outcome unknown / pending", `Command ${intent.command.commandId} was sent but the network outcome is unconfirmed. Retry safely to resolve the original command without double-adjusting.`),
 				button("retry_adjustment", "Retry adjustment", intent.command.commandId),
 			]);
 		} else if (intent.status === "committed") {
@@ -942,29 +986,29 @@ twoButtons("confirm_opening_balance", "Confirm initial stock", opening.command.c
 		}
 	}
 
-	let result: z.infer<typeof statusSchema>;
+	let result: z.infer<PluginSchemas["statusSchema"]>;
 	try {
-		result = statusSchema.parse(await api(ctx, session.token, session.siteId, "/v1/status"));
+		result = s.statusSchema.parse(await api(ctx, session.token, session.siteId, "/v1/status"));
 	} catch {
-		return page([{ type: "banner", variant: "alert", title: "Connection could not be confirmed", description: "Account or Inventory service is unavailable. Reload or retry safely; your original connection is preserved." }, button("refresh", "Check status"), button("retry", "Retry connection")]);
+		return unavailablePage();
 	}
 	if (result.status === "unconnected") {
 		const saved = await ctx.kv.get<unknown>(CONN_INTENT_KEY);
-		if (saved) return page([{ type: "banner", variant: "alert", title: "Connection outcome unknown", description: "Check or retry the original connection. Its Inventory operation will be preserved." }, button("retry", "Retry connection")]);
-		const { operations } = z.object({ operations: z.array(operationSchema) }).parse(await api(ctx, session.token, session.siteId, "/v1/operations"));
-		const blocks: Block[] = [trial, { type: "form", block_id: "first-location", fields: [textField("location_name", "Name your first stock location")], submit: { label: "Create Inventory", action_id: "create" } }];
+		if (saved) return page([alert("Connection outcome unknown", "Check or retry the original connection. Its Inventory operation will be preserved."), button("retry", "Retry connection")]);
+		const { operations } = s.operationsListSchema.parse(await api(ctx, session.token, session.siteId, "/v1/operations"));
+		const blocks: Block[] = [trial(), { type: "form", block_id: "first-location", fields: [textField("location_name", "Name your first stock location")], submit: { label: "Create Inventory", action_id: "create" } }];
 		if (operations.length) blocks.push({ type: "form", block_id: "existing-operation", fields: [{ type: "select", action_id: "operation_id", label: "Connect an existing Inventory operation", options: operations.map(op => ({ label: `${op.locationName} (${op.status})`, value: op.operationId })) }], submit: { label: "Connect selected operation", action_id: "reconnect" } });
 		return page(blocks);
 	}
-	if (result.status === "pending") return page([{ type: "banner", variant: "alert", title: "Inventory provisioning pending", description: "The outcome is not confirmed. Retry safely to check the same operation." }, button("retry", "Retry provisioning")]);
+	if (result.status === "pending") return page([alert("Inventory provisioning pending", "The outcome is not confirmed. Retry safely to check the same operation."), button("retry", "Retry provisioning")]);
 	if (result.status === "failed") return notice("Inventory setup failed", `Provisioning was rejected (${result.operation.failureCode}). Your original operation is preserved. Contact DinkusKit support.`);
 
-	const locations = locationsSchema.parse(await api(ctx, session.token, session.siteId, "/v1/locations"));
+	const locations = s.locationsSchema.parse(await api(ctx, session.token, session.siteId, "/v1/locations"));
 	if (locations.locations.length === 0) {
 		return page([{ type: "banner", title: "Inventory connected", description: "No stock locations found." }, button("refresh", "Refresh Inventory")]);
 	}
 
-	const skuList = managedSkuListSchema.parse(await api(ctx, session.token, session.siteId, "/v1/skus"));
+	const skuList = s.managedSkuListSchema.parse(await api(ctx, session.token, session.siteId, "/v1/skus"));
 	const selectedLocId = draft?.locationId ?? await ctx.kv.get<string>("state:selected-location");
 	const storedSkuId = draft?.skuId ?? await ctx.kv.get<string>("state:selected-sku");
 	const selectedSku = skuList.skus.find(sku => sku.inventorySkuId === storedSkuId) ?? skuList.skus[0];
@@ -1004,14 +1048,14 @@ twoButtons("confirm_opening_balance", "Confirm initial stock", opening.command.c
 
  if (selectedSkuId && activeLocation && !stockBalance) {
   try {
-   const eligibility = openingEligibilitySchema.parse(await api(ctx, session.token, session.siteId, `/v1/stock/opening/eligibility?sku_id=${encodeURIComponent(selectedSkuId)}&location_id=${encodeURIComponent(activeLocation.locationId)}`));
+   const eligibility = s.openingEligibilitySchema.parse(await api(ctx, session.token, session.siteId, `/v1/stock/opening/eligibility?sku_id=${encodeURIComponent(selectedSkuId)}&location_id=${encodeURIComponent(activeLocation.locationId)}`));
    openingEligible = eligibility.key.poolId === result.operation.poolId && eligibility.key.skuId === selectedSkuId && eligibility.key.locationId === activeLocation.locationId && eligibility.location.locationId === activeLocation.locationId && eligibility.eligibility === "eligible" && !eligibility.hasStockHistory;
   } catch { /* Missing or unavailable authoritative eligibility offers no mutation. */ }
  }
 
 	const blocks: Block[] = [
 		{ type: "banner", title: "Inventory connected", description: "Your Inventory operation is ready." },
-		{ type: "section", text: `Active stock locations: ${locations.locations.map(l => l.name).join(", ")}` },
+		section(`Active stock locations: ${locations.locations.map(l => l.name).join(", ")}`),
 		registrationForm(),
 	];
 
@@ -1026,11 +1070,8 @@ twoButtons("confirm_opening_balance", "Confirm initial stock", opening.command.c
 		const matchingDraft = draft?.locationId === activeLocation.locationId && draft.skuId === selectedSkuId ? draft : undefined;
 		if (stockBalance) {
 			const correction = matchingDraft?.kind === "adjustment" ? matchingDraft : undefined;
-			blocks.push({
-				type: "section",
-				text: `Canonical Stock for SKU ${selectedSkuId} at ${activeLocation.name}: On-Hand: ${stockBalance.onHand} | Reserved: ${stockBalance.reserved} | Available: ${stockBalance.available} | Outgoing Transfer: ${stockBalance.outgoingTransferCommitted} | Expected: ${stockBalance.expected} | In-Transit: ${stockBalance.inTransit} (v${stockBalance.version})`,
-			});
-			if (correction) blocks.push({ type: "banner", variant: "alert", title: "Check the stock adjustment", description: "Enter a non-zero decimal change and a reason. No stock changed." });
+			blocks.push(section(`Canonical Stock for SKU ${selectedSkuId} at ${activeLocation.name}: On-Hand: ${stockBalance.onHand} | Reserved: ${stockBalance.reserved} | Available: ${stockBalance.available} | Outgoing Transfer: ${stockBalance.outgoingTransferCommitted} | Expected: ${stockBalance.expected} | In-Transit: ${stockBalance.inTransit} (v${stockBalance.version})`));
+			if (correction) blocks.push(alert("Check the stock adjustment", "Enter a non-zero decimal change and a reason. No stock changed."));
 			blocks.push({
 				type: "form",
 				block_id: "adjust-stock",
@@ -1043,15 +1084,14 @@ twoButtons("confirm_opening_balance", "Confirm initial stock", opening.command.c
 				submit: { label: "Preview stock adjustment", action_id: "preview_adjustment" },
 			});
 		} else {
-			blocks.push({
-				type: "context",
-				text: openingEligible
+			blocks.push(context(
+				openingEligible
 					? `No stock history exists for SKU "${selectedSkuId}" at ${activeLocation.name}. Set Initial Stock to begin stock adjustments.`
 					: `No authoritative stock balance found for SKU "${selectedSkuId}" at ${activeLocation.name}.`,
-			});
+			));
 			if (openingEligible) {
 				const correction = matchingDraft?.kind === "opening" ? matchingDraft : undefined;
-				if (correction) blocks.push({ type: "banner", variant: "alert", title: "Check the initial stock count", description: "Enter zero or a positive decimal count. No stock changed." });
+				if (correction) blocks.push(alert("Check the initial stock count", "Enter zero or a positive decimal count. No stock changed."));
 				blocks.push({
 					type: "form",
 					block_id: "opening-stock",
@@ -1092,7 +1132,8 @@ async function handleAdmin(routeCtx: { input: unknown; user?: { id?: string } },
 	let adminId: string;
 	try { adminId = requireBoundAdministrator(routeCtx.user); }
 	catch { return notice("Administrator required", "Connect requires a signed-in site administrator. Reload Inventory from the EmDash admin."); }
-	const parsed = interactionSchema.safeParse(routeCtx.input);
+	const s = schemas();
+	const parsed = s.interactionSchema.safeParse(routeCtx.input);
 	if (!parsed.success) return notice("Invalid Inventory action", "Reload Inventory and try again.");
 	let activeRequestId: string | null = null;
 	try {
@@ -1121,7 +1162,7 @@ async function handleAdmin(routeCtx: { input: unknown; user?: { id?: string } },
 
 			const existingIntentRecord = await ctx.kv.getVersioned<any>(LOC_MOVE_KEY);
 			if (existingIntentRecord) {
-				const existingParsed = locationMoveIntentSchema.safeParse(existingIntentRecord.value);
+				const existingParsed = s.locationMoveIntentSchema.safeParse(existingIntentRecord.value);
 				if (!existingParsed.success) return notice("Location move requires originating administrator", "Resolve preserved request first.");
 				requireOriginatingAdministrator(existingParsed.data.initiatingAdminId, adminId);
 				if (existingParsed.data.status === "pending") return notice("Location move pending", "Move is pending. Resolve or retry first.");
@@ -1137,17 +1178,17 @@ async function handleAdmin(routeCtx: { input: unknown; user?: { id?: string } },
 			// The transfer service accepts exact decimal strings, not JavaScript numbers.
 			if (!/^\d+(?:\.\d+)?$/u.test(qtyVal) || !/[1-9]/u.test(qtyVal)) {
 				return page([
-					{ type: "banner", variant: "alert", title: "Invalid quantity", description: "Enter a number greater than zero in decimal form, such as 2 or 0.5." },
+					alert("Invalid quantity", "Enter a number greater than zero in decimal form, such as 2 or 0.5."),
 					button("refresh", "Back to Inventory"),
 				]);
 			}
 
-			const locationsData = locationsSchema.parse(await api(ctx, stored.session.token, stored.session.siteId, "/v1/locations"));
+			const locationsData = s.locationsSchema.parse(await api(ctx, stored.session.token, stored.session.siteId, "/v1/locations"));
 			const fromLoc = locationsData.locations.find(l => l.locationId === fromId);
 			const toLoc = locationsData.locations.find(l => l.locationId === toId);
 			if (!fromLoc || !toLoc) return notice("Location not found", "Location not active.");
 
-			const skuList = managedSkuListSchema.parse(await api(ctx, stored.session.token, stored.session.siteId, "/v1/skus"));
+			const skuList = s.managedSkuListSchema.parse(await api(ctx, stored.session.token, stored.session.siteId, "/v1/skus"));
 			const foundSku = skuList.skus.find(s => s.inventorySkuId === skuVal);
 			if (!foundSku) return notice("SKU not registered", "SKU not registered.");
 
@@ -1175,17 +1216,17 @@ async function handleAdmin(routeCtx: { input: unknown; user?: { id?: string } },
 			if (!stored || stored.session.phase !== "token" || stored.session.expiresAt <= Date.now()) return render(ctx, adminId);
 			const existing = await ctx.kv.getVersioned<unknown>(SKU_REG_KEY);
 			if (existing) {
-				const prior = registrationIntentSchema.safeParse(existing.value);
+				const prior = s.registrationIntentSchema.safeParse(existing.value);
 				if (!prior.success) return notice("SKU registration requires its originating administrator", "Resolve the preserved registration request first.");
 				requireOriginatingAdministrator(prior.data.initiatingAdminId, adminId);
 				return notice("SKU registration pending", "Retry or resolve the existing registration before replacing it.");
 			}
-			const sku = registrationField.safeParse(interaction.values?.sku);
-			const displayName = registrationField.safeParse(interaction.values?.display_name);
+			const sku = s.registrationField.safeParse(interaction.values?.sku);
+			const displayName = s.registrationField.safeParse(interaction.values?.display_name);
 			if (!sku.success || !displayName.success) {
 				const labels = !sku.success && !displayName.success ? "Visible Commerce SKU and Display name" : !sku.success ? "Visible Commerce SKU" : "Display name";
 				return page([
-					{ type: "banner", variant: "alert", title: "Check the SKU details", description: `Use 1 to 200 characters for ${labels}.` },
+					alert("Check the SKU details", `Use 1 to 200 characters for ${labels}.`),
 					registrationForm(sku.data, displayName.data),
 					button("refresh", "Back to Inventory"),
 				]);
@@ -1208,14 +1249,14 @@ async function handleAdmin(routeCtx: { input: unknown; user?: { id?: string } },
 			const existing = await ctx.kv.getVersioned<unknown>(OPEN_KEY);
 			const admittedRevision = existing?.revision ?? null;
 			if (existing) {
-				const prior = openingIntentSchema.safeParse(existing.value);
+				const prior = s.openingIntentSchema.safeParse(existing.value);
 				if (!prior.success) return notice("Opening stock requires its originating administrator", "Resolve the preserved opening-stock request first.");
 				requireOriginatingAdministrator(prior.data.initiatingAdminId, adminId);
 				if (prior.data.status === "pending") return notice("Initial stock pending", "Retry or resolve the existing initial-stock command first.");
 			}
-			const locationsData = locationsSchema.parse(await api(ctx, stored.session.token, stored.session.siteId, "/v1/locations"));
+			const locationsData = s.locationsSchema.parse(await api(ctx, stored.session.token, stored.session.siteId, "/v1/locations"));
 			if (!locationsData.locations.some(l => l.locationId === interaction.values.location_id)) return notice("Location not found", "The selected location is not active in this inventory operation.");
-			const eligibility = openingEligibilitySchema.parse(await api(ctx, stored.session.token, stored.session.siteId, "/v1/stock/opening/eligibility?sku_id=" + encodeURIComponent(interaction.values.sku_id) + "&location_id=" + encodeURIComponent(interaction.values.location_id)));
+			const eligibility = s.openingEligibilitySchema.parse(await api(ctx, stored.session.token, stored.session.siteId, "/v1/stock/opening/eligibility?sku_id=" + encodeURIComponent(interaction.values.sku_id) + "&location_id=" + encodeURIComponent(interaction.values.location_id)));
 			if (eligibility.key.skuId !== interaction.values.sku_id || eligibility.key.locationId !== interaction.values.location_id || eligibility.location.locationId !== interaction.values.location_id) return notice("Initial stock unavailable", "The authoritative SKU or location identity did not match the request.");
 			if (eligibility.eligibility !== "eligible" || eligibility.hasStockHistory) return notice("Initial stock unavailable", "This SKU-location has physical stock history, including zero balances. Review it as an adjustment.");
 			let previewRaw: unknown;
@@ -1234,8 +1275,8 @@ async function handleAdmin(routeCtx: { input: unknown; user?: { id?: string } },
 					quantity: draftText(interaction.values.quantity_value),
 				});
 			}
-			const preview = openingPreviewSchema.parse(previewRaw);
-			if (preview.context.siteId !== stored.session.siteId) return notice("Inventory identity changed", "The authoritative site identity did not match this signed-in session. Reconnect Inventory.");
+			const preview = s.openingPreviewSchema.parse(previewRaw);
+			if (preview.context.siteId !== stored.session.siteId) return notice("Inventory identity changed", SITE_IDENTITY_DESC);
 			const command: OpeningCommand = {
 				schema: CMD_SCHEMA,
 				commandId: crypto.randomUUID(),
@@ -1259,8 +1300,8 @@ async function handleAdmin(routeCtx: { input: unknown; user?: { id?: string } },
 			// Check if an adjustment is already pending
 			const existingIntentRecord = await ctx.kv.getVersioned<unknown>(ADJ_KEY);
 			if (existingIntentRecord) {
-				const existingParsed = adjustmentIntentSchema.safeParse(existingIntentRecord.value);
-				if (!existingParsed.success) return notice("Adjustment requires its originating administrator", "This adjustment is preserved safely. Resolve the existing legacy state before preparing another.");
+				const existingParsed = s.adjustmentIntentSchema.safeParse(existingIntentRecord.value);
+				if (!existingParsed.success) return notice(ADJ_ADMIN_TITLE, ADJ_LEGACY_DESC);
 				requireOriginatingAdministrator(existingParsed.data.initiatingAdminId, adminId);
 				if (existingParsed.data.status === "pending") return notice("Adjustment pending", "An adjustment is currently pending confirmation. Resolve or retry the pending adjustment first.");
 			}
@@ -1268,7 +1309,7 @@ async function handleAdmin(routeCtx: { input: unknown; user?: { id?: string } },
 			const locId = interaction.values.location_id ?? (await ctx.kv.get<string>("state:selected-location"));
 			if (!locId) return notice("Location required", "Explicit active stock location is required.");
 
-			const locationsData = locationsSchema.parse(await api(ctx, stored.session.token, stored.session.siteId, "/v1/locations"));
+			const locationsData = s.locationsSchema.parse(await api(ctx, stored.session.token, stored.session.siteId, "/v1/locations"));
 			const targetLocation = locationsData.locations.find(l => l.locationId === locId);
 			if (!targetLocation) return notice("Location not found", "The selected location is not active in this inventory operation.");
 
@@ -1295,8 +1336,8 @@ async function handleAdmin(routeCtx: { input: unknown; user?: { id?: string } },
 				}
 				throw err;
 			}
-			const preview = adjustmentPreviewSchema.parse(previewRaw);
-			if (preview.context.siteId !== stored.session.siteId) return notice("Inventory identity changed", "The authoritative site identity did not match this signed-in session. Reconnect Inventory.");
+			const preview = s.adjustmentPreviewSchema.parse(previewRaw);
+			if (preview.context.siteId !== stored.session.siteId) return notice("Inventory identity changed", SITE_IDENTITY_DESC);
 			const commandId = crypto.randomUUID();
 			const command: StockCommand = {
 				schema: CMD_SCHEMA,
@@ -1330,8 +1371,8 @@ async function handleAdmin(routeCtx: { input: unknown; user?: { id?: string } },
 			};
 			const latestIntent = await ctx.kv.getVersioned<unknown>(ADJ_KEY);
 			if (latestIntent) {
-				const latestParsed = adjustmentIntentSchema.safeParse(latestIntent.value);
-				if (!latestParsed.success) return notice("Adjustment requires its originating administrator", "This adjustment is preserved safely. Resolve the existing legacy state before preparing another.");
+				const latestParsed = s.adjustmentIntentSchema.safeParse(latestIntent.value);
+				if (!latestParsed.success) return notice(ADJ_ADMIN_TITLE, ADJ_LEGACY_DESC);
 				requireOriginatingAdministrator(latestParsed.data.initiatingAdminId, adminId);
 				if (latestParsed.data.status === "pending") {
 					return notice("Adjustment pending", "An adjustment is currently pending confirmation.");
@@ -1360,11 +1401,11 @@ async function handleAdmin(routeCtx: { input: unknown; user?: { id?: string } },
 			if (a === "retry_registration") return await withToken((t, siteId) => typeof v === "string" ? executeRegistration(ctx, adminId, t, siteId, v) : render(ctx, adminId));
 			if (a === "clear_registration_result") {
 				const record = await ctx.kv.getVersioned<unknown>(SKU_REG_KEY);
-				const parsed = registrationIntentSchema.safeParse(record?.value);
+				const parsed = s.registrationIntentSchema.safeParse(record?.value);
 				if (record && parsed.success && parsed.data.commandId === v) {
 					requireOriginatingAdministrator(parsed.data.initiatingAdminId, adminId);
 					// Missing fields were never sent by the older plugin; invalid text fails hosted admission.
-					if (parsed.data.status !== "pending" || !registrationFields.safeParse(parsed.data).success) {
+					if (parsed.data.status !== "pending" || !s.registrationFields.safeParse(parsed.data).success) {
 						await ctx.kv.compareAndDelete(SKU_REG_KEY, record.revision);
 					}
 				}
@@ -1387,16 +1428,16 @@ async function handleAdmin(routeCtx: { input: unknown; user?: { id?: string } },
 				const candidate = interaction.action_id === "create" ? { type: "create", requestId: crypto.randomUUID(), locationName } : { type: "reconnect", requestId: crypto.randomUUID(), operationId };
 				if (!intent) { await ctx.kv.compareAndSet(CONN_INTENT_KEY, null, candidate); intent = await ctx.kv.get(CONN_INTENT_KEY); }
 				else {
-					const previous = intentSchema.parse(intent);
+					const previous = s.intentSchema.parse(intent);
 					if (previous.type !== candidate.type || JSON.stringify({ ...previous, requestId: "" }) !== JSON.stringify({ ...candidate, requestId: "" })) return notice("Connection already started", "Use Retry to resolve your original connection before changing the setup.");
 				}
 			} else if (!intent) {
-			const result = statusSchema.parse(await api(ctx, stored.session.token, stored.session.siteId, "/v1/status"));
+			const result = s.statusSchema.parse(await api(ctx, stored.session.token, stored.session.siteId, "/v1/status"));
 				if (result.status === "unconnected") return render(ctx, adminId);
 				await ctx.kv.compareAndSet(CONN_INTENT_KEY, null, { type: "reconnect", requestId: crypto.randomUUID(), operationId: result.operation.operationId });
 				intent = await ctx.kv.get(CONN_INTENT_KEY);
 			}
-			const frozen = intentSchema.parse(intent);
+			const frozen = s.intentSchema.parse(intent);
 			activeRequestId = frozen.requestId;
 			await api(ctx, stored.session.token, stored.session.siteId, "/v1/connect", frozen);
 		}
@@ -1412,12 +1453,12 @@ async function handleAdmin(routeCtx: { input: unknown; user?: { id?: string } },
 			if (error.code === "unbound_administrator") return notice("Administrator required", "Connect requires a signed-in site administrator.");
 			if (error.code === "invalid_site_origin") return notice("Site origin unavailable", "Inventory could not use the host-configured site address. Reload Inventory or ask DinkusKit support.");
 			if (error.code === "challenge_expired") return notice("Connection expired", "Start Connect again. No Inventory operation was created.");
-			return page([{ type: "banner", variant: "alert", title: "Connection could not be confirmed", description: "Account or Inventory service is unavailable. Reload or retry safely; your original connection is preserved." }, button("refresh", "Check status"), button("retry", "Retry connection")]);
+			return unavailablePage();
 		}
 		if (error instanceof InventoryApiError) {
 			if (error.code === "operation_not_found") {
 				const saved = await ctx.kv.getVersioned<unknown>(CONN_INTENT_KEY);
-				if (saved && intentSchema.parse(saved.value).requestId === activeRequestId) await ctx.kv.compareAndDelete(CONN_INTENT_KEY, saved.revision);
+				if (saved && s.intentSchema.parse(saved.value).requestId === activeRequestId) await ctx.kv.compareAndDelete(CONN_INTENT_KEY, saved.revision);
 				return notice("Operation unavailable", "The selected operation is not owned by this account. Reload Inventory to select an owned operation or create a new one.");
 			}
 			if (error.code === "opening_balance_required") {
@@ -1442,7 +1483,7 @@ async function handleAdmin(routeCtx: { input: unknown; user?: { id?: string } },
 			if (stored) await ctx.settings.compareAndDelete("connectionSession", stored.revision);
 			return notice("Sign in again", "Your Inventory operation is preserved. Reload Inventory to reconnect your account.");
 		}
-		return page([{ type: "banner", variant: "alert", title: "Connection could not be confirmed", description: "Account or Inventory service is unavailable. Reload or retry safely; your original connection is preserved." }, button("refresh", "Check status"), button("retry", "Retry connection")]);
+		return unavailablePage();
 	}
 }
 
@@ -1457,7 +1498,7 @@ const plugin: SandboxedPlugin = { routes: {
 		response: "raw",
 		cacheControl: "no-store",
 		handler: async (routeCtx, ctx) => {
-			const connectionId = z.object({ connection_id: z.string().check(z.trim(), z.minLength(1), z.maxLength(200)) }).safeParse(routeCtx.input);
+			const connectionId = schemas().connectionIdQuerySchema.safeParse(routeCtx.input);
 			if (!connectionId.success) {
 				return pluginResponse({ status: 404, headers: { "content-type": APP_JSON }, body: { kind: "text", value: JSON.stringify({ error: "not_found" }) } });
 			}
