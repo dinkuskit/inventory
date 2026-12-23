@@ -1,6 +1,7 @@
 import {
 	COMMAND_RESULT_SCHEMA,
 	RECEIPT_SCHEMA,
+	assertBalanceConservationInvariant,
 	normalizeCommandPrincipal,
 	type BalanceRecord,
 	type CommandPrincipal,
@@ -113,18 +114,21 @@ function quantities(balance: BalanceRecord): StockReservationBalanceEffect["bala
 }
 
 function applyReservedDelta(before: BalanceRecord, reservedDelta: string): BalanceRecord {
+	assertBalanceConservationInvariant(before);
 	const unit = before.onHand.unit;
 	const nextReserved = addExactDecimal(before.reserved.value, reservedDelta);
 	const nextAvailable = subtractExactDecimal(
 		subtractExactDecimal(before.onHand.value, nextReserved),
 		before.outgoingTransferCommitted.value,
 	);
-	return {
+	const next: BalanceRecord = {
 		...before,
 		reserved: { value: nextReserved, unit },
 		available: { value: nextAvailable, unit },
 		version: incrementVersion(before.version),
 	};
+	assertBalanceConservationInvariant(next);
+	return next;
 }
 
 function effect(
@@ -349,6 +353,10 @@ function evaluateReserve(
 					"The stock quantity unit does not match this SKU.",
 				);
 			}
+			// Fail closed before the sufficiency check: a row whose stored
+			// available disagrees with its components must never admit or
+			// durably reject a basket.
+			assertBalanceConservationInvariant(loaded);
 			originals.set(line.skuId, loaded);
 			before = loaded;
 		}
