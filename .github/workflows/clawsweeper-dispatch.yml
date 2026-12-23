@@ -2,7 +2,7 @@ name: ClawSweeper dispatch
 
 # Native events are independent of CI and agent-owned OpenClaw review.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, edited, synchronize, ready_for_review, labeled]
   issue_comment:
     types: [created]
@@ -24,9 +24,10 @@ jobs:
   bind:
     if: >-
       vars.CLAWSWEEPER_SPARK_ENABLED == 'true' &&
-      (github.event_name != 'pull_request_target' ||
-       github.event.action != 'edited' ||
-       toJSON(github.event.changes) != '{}') &&
+      (github.event_name != 'pull_request' ||
+       (github.event.pull_request.head.repo.id == github.event.pull_request.base.repo.id &&
+        (github.event.action != 'edited' ||
+         toJSON(github.event.changes) != '{}'))) &&
       (github.event_name != 'issue_comment' ||
        (github.event.issue.pull_request &&
         github.event.comment.user.type != 'Bot' &&
@@ -67,7 +68,7 @@ jobs:
               raise SystemExit(0)
           event = json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())
           kind = os.environ['GITHUB_EVENT_NAME']
-          if kind == 'pull_request_target' and event.get('action') == 'edited' and not event.get('changes'):
+          if kind == 'pull_request' and event.get('action') == 'edited' and not event.get('changes'):
               skip()
           if kind == 'issue_comment':
               comment = event['comment']
@@ -89,6 +90,7 @@ jobs:
               maintainer = comment.get('author_association') in {'OWNER', 'MEMBER', 'COLLABORATOR'}
               if not maintainer: skip()
           if pull['base']['repo']['id'] != repo['id'] or pull['base']['ref'] != repo['default_branch']: skip()
+          if kind == 'pull_request' and (pull.get('head') or {}).get('repo', {}).get('id') != repo['id']: skip()
           # #269 sender trust/label policy: identical ID-verified bot
           # allowlist across both tenants; untrusted bot PRs are not
           # admitted until a maintainer trigger (label or comment).
@@ -99,7 +101,7 @@ jobs:
               if user.get('login') == 'dinkuskit-release[bot]' and not target.startswith('dinkuskit/'): return False
               return True
           force_label_by = ''
-          if kind == 'pull_request_target' and event.get('action') == 'labeled':
+          if kind == 'pull_request' and event.get('action') == 'labeled':
               if (event.get('label') or {}).get('name') != 'clawsweeper:review': skip()
               sender = event.get('sender') or {}
               if sender.get('type') != 'User' or not sender.get('login'): skip()
@@ -108,7 +110,7 @@ jobs:
               except Exception: skip()
               if permission not in ('admin', 'maintain', 'write'): skip()
               force_label_by = sender['login']
-          elif kind == 'pull_request_target':
+          elif kind == 'pull_request':
               author = pull.get('user') or {}
               if author.get('type') == 'Bot' and not bot_trusted(author): skip()
           base = pull['base']['sha']
