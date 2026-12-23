@@ -192,6 +192,7 @@ function applyReservedDelta(
 	before: BalanceRecord,
 	reservedDelta: string,
 ): BalanceRecord {
+	assertBalanceConservationInvariant(before);
 	const unit = before.onHand.unit;
 	const nextReserved = addExactDecimal(before.reserved.value, reservedDelta);
 	const nextAvailable = subtractExactDecimal(
@@ -209,6 +210,7 @@ function applyReservedDelta(
 }
 
 function applyPackDelta(before: BalanceRecord, quantity: string): BalanceRecord {
+	assertBalanceConservationInvariant(before);
 	const unit = before.onHand.unit;
 	const nextOnHand = subtractExactDecimal(before.onHand.value, quantity);
 	const nextReserved = subtractExactDecimal(before.reserved.value, quantity);
@@ -228,6 +230,7 @@ function applyPackDelta(before: BalanceRecord, quantity: string): BalanceRecord 
 }
 
 function applyUnpackDelta(before: BalanceRecord, quantity: string): BalanceRecord {
+	assertBalanceConservationInvariant(before);
 	const unit = before.onHand.unit;
 	const nextOnHand = addExactDecimal(before.onHand.value, quantity);
 	const nextReserved = addExactDecimal(before.reserved.value, quantity);
@@ -404,6 +407,9 @@ export function executeReserveStockInTransaction(
 		skuId: command.payload.skuId,
 	};
 	const before = transaction.getBalance(key);
+	// Fail closed before the sufficiency check: a row whose stored available
+	// disagrees with its components must never admit or durably reject a hold.
+	if (before !== null) assertBalanceConservationInvariant(before);
 	const available = before?.available.value ?? "0";
 	const availableUnit = before?.available.unit ?? command.payload.quantity.unit;
 	if (

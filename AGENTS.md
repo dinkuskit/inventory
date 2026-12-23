@@ -74,6 +74,7 @@ reports anything missing; read that report before running project scripts.
 
 ## Working rules
 
+- **Narrow WHAT / Unconstrained HOW:** Default NO to added UI, API, CLI, or config surface; run unconstrained `HOW` behind frozen contracts and read-only oracles ([docs/CHARTER.md](docs/CHARTER.md#narrow-what--unconstrained-how)).
 - Product decisions flow through GrillTrack; no code lands before its domain
   is grilled and locked.
 - `FEATURE_MAP.md` is the machine-checked ownership contract. Migrated features
