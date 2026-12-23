@@ -2,7 +2,21 @@ export interface SchemaIssue {
 	code: string;
 	path: (string | number)[];
 	message: string;
+	expected?: string;
+	received?: string;
+	values?: unknown[];
+	origin?: string;
+	minimum?: number;
+	maximum?: number;
+	inclusive?: boolean;
+	exact?: boolean;
+	format?: string;
+	pattern?: string;
+	note?: string;
 	keys?: string[];
+	discriminator?: string;
+	options?: unknown[];
+	errors?: SchemaIssue[][];
 }
 
 export class SchemaError extends Error {
@@ -60,10 +74,28 @@ interface BaseDef {
 }
 
 const ERR = "Invalid input";
+const SAFE_INT_NOTE = "Integers must be within the safe integer range.";
+const ISO_DATE_PATTERN =
+	"/^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$/";
 const hasOwn = Object.prototype.hasOwnProperty;
 
-function push(issues: SchemaIssue[], code: string, path: (string | number)[], keys?: string[]): void {
-	issues.push(keys ? { code, keys, path, message: ERR } : { code, path, message: ERR });
+function push(
+	issues: SchemaIssue[],
+	code: string,
+	path: (string | number)[],
+	extra?: Omit<SchemaIssue, "code" | "path" | "message">,
+): void {
+	issues.push(extra ? { ...extra, code, path, message: ERR } : { code, path, message: ERR });
+}
+
+function discriminatorValues(options: readonly Schema<any>[], disc: string): unknown[] {
+	const out: unknown[] = [];
+	for (let i = 0; i < options.length; i++) {
+		const fieldDef = options[i].def.s?.[disc]?.def;
+		if (fieldDef?.k === K_LIT) out.push(fieldDef.v);
+		else if (fieldDef?.k === K_ENUM) out.push(...(fieldDef.v as readonly unknown[]));
+	}
+	return out;
 }
 
 function isIsoDate(s: string): boolean {
@@ -85,24 +117,27 @@ function run(def: BaseDef, val: unknown, path: (string | number)[], issues: Sche
 			return val;
 		case K_BOOL:
 			if (typeof val === "boolean") return val;
-			push(issues, "invalid_type", path);
+			push(issues, "invalid_type", path, { expected: "boolean" });
 			return val;
 		case K_LIT:
 			if (val === def.v) return val;
-			push(issues, "invalid_value", path);
+			push(issues, "invalid_value", path, { values: [def.v] });
 			return val;
 		case K_ENUM:
 			if ((def.v as readonly unknown[]).includes(val)) return val;
-			push(issues, "invalid_value", path);
+			push(issues, "invalid_value", path, { values: [...(def.v as readonly unknown[])] });
 			return val;
 		case K_STR: {
 			if (typeof val !== "string") {
-				push(issues, "invalid_type", path);
+				push(issues, "invalid_type", path, { expected: "string" });
 				if (Array.isArray(val) && def.c) {
 					for (let i = 0; i < def.c.length; i++) {
 						const ch = def.c[i];
-						if (ch[0] === 1 && val.length < (ch[1] as number)) push(issues, "too_small", path);
-						else if (ch[0] === 2 && val.length > (ch[1] as number)) push(issues, "too_big", path);
+						if (ch[0] === 1 && val.length < (ch[1] as number)) {
+							push(issues, "too_small", path, { origin: "array", minimum: ch[1] as number, inclusive: true });
+						} else if (ch[0] === 2 && val.length > (ch[1] as number)) {
+							push(issues, "too_big", path, { origin: "array", maximum: ch[1] as number, inclusive: true });
+						}
 					}
 				}
 				return val;
@@ -115,19 +150,23 @@ function run(def: BaseDef, val: unknown, path: (string | number)[], issues: Sche
 					const op = ch[0];
 					if (op === 0) s = s.trim();
 					else if (op === 1) {
-						if (s.length < (ch[1] as number)) push(issues, "too_small", path);
+						if (s.length < (ch[1] as number)) {
+							push(issues, "too_small", path, { origin: "string", minimum: ch[1] as number, inclusive: true });
+						}
 					} else if (op === 2) {
-						if (s.length > (ch[1] as number)) push(issues, "too_big", path);
+						if (s.length > (ch[1] as number)) {
+							push(issues, "too_big", path, { origin: "string", maximum: ch[1] as number, inclusive: true });
+						}
 					} else if (op === 3) {
 						const t = s.trim();
 						try {
 							new URL(t);
 							s = t;
 						} catch {
-							push(issues, "invalid_format", path);
+							push(issues, "invalid_format", path, { format: "url" });
 						}
 					} else if (op === 4 && !isIsoDate(s)) {
-						push(issues, "invalid_format", path);
+						push(issues, "invalid_format", path, { origin: "string", format: "date", pattern: ISO_DATE_PATTERN });
 					}
 				}
 			}
@@ -135,7 +174,14 @@ function run(def: BaseDef, val: unknown, path: (string | number)[], issues: Sche
 		}
 		case K_NUM: {
 			if (typeof val !== "number" || !Number.isFinite(val)) {
-				push(issues, "invalid_type", path);
+				push(
+					issues,
+					"invalid_type",
+					path,
+					typeof val === "number"
+						? { expected: "number", received: Number.isNaN(val) ? "NaN" : "Infinity" }
+						: { expected: "number" },
+				);
 				return val;
 			}
 			const checks = def.c;
@@ -145,17 +191,30 @@ function run(def: BaseDef, val: unknown, path: (string | number)[], issues: Sche
 					const op = ch[0];
 					if (op === 5) {
 						if (!Number.isInteger(val)) {
-							push(issues, "invalid_type", path);
+							push(issues, "invalid_type", path, { expected: "int", format: "safeint" });
 							break;
 						}
-						if (val > Number.MAX_SAFE_INTEGER) push(issues, "too_big", path);
-						else if (val < Number.MIN_SAFE_INTEGER) push(issues, "too_small", path);
+						if (val > Number.MAX_SAFE_INTEGER) {
+							push(issues, "too_big", path, {
+								maximum: Number.MAX_SAFE_INTEGER,
+								note: SAFE_INT_NOTE,
+								origin: "int",
+								inclusive: true,
+							});
+						} else if (val < Number.MIN_SAFE_INTEGER) {
+							push(issues, "too_small", path, {
+								minimum: Number.MIN_SAFE_INTEGER,
+								note: SAFE_INT_NOTE,
+								origin: "int",
+								inclusive: true,
+							});
+						}
 					} else if (op === 6) {
-						if (val <= 0) push(issues, "too_small", path);
+						if (val <= 0) push(issues, "too_small", path, { origin: "number", minimum: 0, inclusive: false });
 					} else if (op === 7) {
-						if (val < 0) push(issues, "too_small", path);
+						if (val < 0) push(issues, "too_small", path, { origin: "number", minimum: 0, inclusive: true });
 					} else if (op === 8 && val > (ch[1] as number)) {
-						push(issues, "too_big", path);
+						push(issues, "too_big", path, { origin: "number", maximum: ch[1] as number, inclusive: true });
 					}
 				}
 			}
@@ -170,7 +229,7 @@ function run(def: BaseDef, val: unknown, path: (string | number)[], issues: Sche
 			return run(def.i!.def, val, path, issues);
 		case K_ARR: {
 			if (!Array.isArray(val)) {
-				push(issues, "invalid_type", path);
+				push(issues, "invalid_type", path, { expected: "array" });
 				return val;
 			}
 			const len = val.length;
@@ -184,11 +243,11 @@ function run(def: BaseDef, val: unknown, path: (string | number)[], issues: Sche
 				for (let i = 0; i < checks.length; i++) {
 					const ch = checks[i];
 					if (ch[0] === 1 && len < (ch[1] as number)) {
-						push(issues, "too_small", path);
+						push(issues, "too_small", path, { origin: "array", minimum: ch[1] as number, inclusive: true });
 					} else if (ch[0] === 9) {
 						const n = ch[1] as number;
-						if (len < n) push(issues, "too_small", path);
-						else if (len > n) push(issues, "too_big", path);
+						if (len < n) push(issues, "too_small", path, { origin: "array", minimum: n, inclusive: true, exact: true });
+						else if (len > n) push(issues, "too_big", path, { origin: "array", maximum: n, inclusive: true, exact: true });
 					}
 				}
 			}
@@ -196,7 +255,7 @@ function run(def: BaseDef, val: unknown, path: (string | number)[], issues: Sche
 		}
 		case K_OBJ: {
 			if (val === null || typeof val !== "object" || Array.isArray(val)) {
-				push(issues, "invalid_type", path);
+				push(issues, "invalid_type", path, { expected: "object" });
 				return val;
 			}
 			const rec = val as Record<string, unknown>;
@@ -206,7 +265,7 @@ function run(def: BaseDef, val: unknown, path: (string | number)[], issues: Sche
 				const present = hasOwn.call(rec, k);
 				const fieldDef = shape[k].def;
 				if (!present && fieldDef.k === K_ANY) {
-					push(issues, "invalid_type", [...path, k]);
+					push(issues, "invalid_type", [...path, k], { expected: "nonoptional" });
 					continue;
 				}
 				const parsed = run(fieldDef, present ? rec[k] : undefined, [...path, k], issues);
@@ -222,13 +281,13 @@ function run(def: BaseDef, val: unknown, path: (string | number)[], issues: Sche
 						out[k] = run(def.ca!.def, rec[k], [...path, k], issues);
 					}
 				}
-				if (extra) push(issues, "unrecognized_keys", path, extra);
+				if (extra) push(issues, "unrecognized_keys", path, { keys: extra });
 			}
 			return out;
 		}
 		case K_DUNION: {
 			if (val === null || typeof val !== "object" || Array.isArray(val)) {
-				push(issues, "invalid_type", path);
+				push(issues, "invalid_type", path, { expected: "object" });
 				return val;
 			}
 			const disc = def.disc!;
@@ -244,17 +303,41 @@ function run(def: BaseDef, val: unknown, path: (string | number)[], issues: Sche
 					return run(optDef, val, path, issues);
 				}
 			}
-			push(issues, "invalid_union", [...path, disc]);
+			push(issues, "invalid_union", [...path, disc], {
+				errors: [],
+				note: "No matching discriminator",
+				discriminator: disc,
+				options: discriminatorValues(opts, disc),
+			});
 			return val;
 		}
 		case K_UNION: {
 			const opts = def.options!;
+			const branchErrors: SchemaIssue[][] = [];
+			let matchedBranch: SchemaIssue[] | undefined;
+			let matchedCount = 0;
 			for (let i = 0; i < opts.length; i++) {
 				const sub: SchemaIssue[] = [];
 				const res = run(opts[i].def, val, path, sub);
 				if (sub.length === 0) return res;
+				branchErrors.push(sub);
+				let rootTypeMismatch = false;
+				for (let j = 0; j < sub.length; j++) {
+					if (sub[j].code === "invalid_type" && sub[j].path.length === path.length) {
+						rootTypeMismatch = true;
+						break;
+					}
+				}
+				if (!rootTypeMismatch) {
+					matchedBranch = sub;
+					matchedCount++;
+				}
 			}
-			push(issues, "invalid_union", path);
+			if (matchedCount === 1 && matchedBranch) {
+				issues.push(...matchedBranch);
+			} else {
+				push(issues, "invalid_union", path, { errors: branchErrors });
+			}
 			return val;
 		}
 		default:
