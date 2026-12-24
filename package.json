@@ -43,10 +43,10 @@
   "devDependencies": {
     "@cloudflare/vitest-plugin": "1.1.1",
     "@cloudflare/workers-types": "5.20260828.1",
-    "@emdash-cms/blocks": "1.7.1",
+    "@emdash-cms/blocks": "1.8.0",
     "@emdash-cms/plugin-cli": "0.13.9",
-    "@emdash-cms/sandbox-workerd": "0.9.10",
-    "emdash": "1.7.1",
+    "@emdash-cms/sandbox-workerd": "0.9.11",
+    "emdash": "1.8.0",
     "typescript": "7.0.2",
     "vitest": "4.1.11",
     "wrangler": "4.127.0"

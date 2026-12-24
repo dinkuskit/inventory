@@ -19,7 +19,9 @@ import { createDialect } from "emdash/db/sqlite";
 import { build } from "esbuild";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { installInventoryProofTransport, inventoryProofFetch } from "./emdash-proof-sandbox.mjs";
+import { installedProofVersions } from "./emdash-proof-versions.mjs";
 
+const { emdash: emdashVersion, sandbox: sandboxVersion } = installedProofVersions();
 const PROOF_SERVICE_ORIGIN = "https://dinkuskit.com";
 
 const root = process.cwd();
@@ -534,8 +536,8 @@ try {
 	// Write verification JSON
 	const verification = {
 		timestamp: new Date().toISOString(),
-		emdash_version: "1.0.1",
-		sandbox_runner: "@emdash-cms/sandbox-workerd@0.9.1",
+		emdash_version: emdashVersion,
+		sandbox_runner: `@emdash-cms/sandbox-workerd@${sandboxVersion}`,
 		tarball: {
 			path: "plugins/emdash-inventory/dist/dinkus-inventory-0.0.0.tar.gz",
 			sha256: tarballSha256,
