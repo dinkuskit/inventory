@@ -1,3 +1,4 @@
+import type { ManagedSkuUnit } from "../features/managed-sku/index.ts";
 import { compareExactDecimal, subtractExactDecimal } from "./exact-decimal.ts";
 
 export const COMMAND_SCHEMA = "dinkuskit.inventory.command/v1" as const;
@@ -11,9 +12,10 @@ export const OPENING_BALANCE_PREVIEW_SCHEMA =
 export const OPENING_BALANCE_TYPE = "stock.opening_balance" as const;
 export const DEFAULT_OPENING_BALANCE_REASON_NOTE = "Set Initial Stock" as const;
 
-export type ExactQuantity = Readonly<{
+/** Submitted units remain strings until registry admission so mismatches get durable rejections. */
+export type ExactQuantity<Unit extends string = ManagedSkuUnit> = Readonly<{
 	value: string;
-	unit: string;
+	unit: Unit;
 }>;
 
 export type ExternalReference = Readonly<{
@@ -32,7 +34,7 @@ export type SetOpeningBalanceCommandV1 = Readonly<{
 	}>;
 	payload: Readonly<{
 		skuId: string;
-		quantity: ExactQuantity;
+		quantity: ExactQuantity<string>;
 	}>;
 	reason: Readonly<{
 		code: string;
@@ -56,7 +58,7 @@ export type PreviewOpeningBalanceInputV1 = Readonly<{
 	}>;
 	payload: Readonly<{
 		skuId: string;
-		quantity: ExactQuantity;
+		quantity: ExactQuantity<string>;
 	}>;
 	reason: Readonly<{
 		code: string;

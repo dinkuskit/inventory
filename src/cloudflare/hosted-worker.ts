@@ -1,5 +1,7 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { z } from "zod";
+import { MANAGED_SKU_UNITS } from "../features/managed-sku/index.ts";
+import { normalizeStockTransferCommand } from "../features/stock-transfer/index.ts";
 import { connectInputSchema, unavailableAccountOverview, type AccountPrincipal } from "../features/hosted-onboarding/index.ts";
 import { createAccountAuthenticator } from "./account-auth.ts";
 import { createAccountOverviewVerifier, type AccountOverviewPrincipal } from "./account-overview-auth.ts";
@@ -132,6 +134,7 @@ const registerSkuInputSchema = z.object({
 	commandId: z.string().trim().min(1).max(200),
 	sku: z.string().trim().min(1).max(200),
 	displayNameIfNew: z.string().trim().min(1).max(200),
+	unit: z.enum(MANAGED_SKU_UNITS).default("each"),
 }).strict();
 
 async function readBoundedJson(request: Request, maxBytes = 8192): Promise<{ text: string } | { error: "request_too_large" | "invalid_request" }> {
@@ -355,7 +358,7 @@ export function createHostedInventoryHandler(
 					commandId: parsed.commandId,
 					type: "sku.register" as const,
 					context: { siteId: principal.siteId, poolId: statusResult.operation.poolId },
-					payload: { sku: parsed.sku, displayNameIfNew: parsed.displayNameIfNew, unit: "each" as const },
+					payload: { sku: parsed.sku, displayNameIfNew: parsed.displayNameIfNew, unit: parsed.unit },
 					references: [],
 				};
 				const result = await env.INVENTORY_POOLS.getByName(statusResult.operation.poolId).registerManagedSku(command, principal);
@@ -423,8 +426,8 @@ export function createHostedInventoryHandler(
 					packResult = await pool.executeCheckoutTicketPack(command, {
 						principal: { kind: "human", id: principal.accountId, displayName: "Site Administrator", surface: "emdash" },
 					});
-				} catch (err: any) {
-					return respond({ error: "invalid_command", message: err?.message ?? "Invalid pack command" }, 400);
+				} catch (err) {
+					return respond({ error: "invalid_command", message: err instanceof Error ? err.message : "Invalid pack command" }, 400);
 				}
 				if (packResult.outcome === "unauthorized_ticket") return respond({ error: "unauthorized_ticket" }, 403);
 				if (packResult.outcome === "rejected") return respond(packResult, 409);
@@ -440,17 +443,19 @@ export function createHostedInventoryHandler(
 				if (statusResult.status !== "ready") return respond({ error: "inventory_not_ready", connection: statusResult }, 409);
 				const bodyRead = await readBoundedJson(request, 8192);
 				if ("error" in bodyRead) return respond({ error: bodyRead.error }, bodyRead.error === "request_too_large" ? 413 : 400);
-				let rawBody: any;
+				let rawBody: unknown;
 				try { rawBody = JSON.parse(bodyRead.text); } catch { return respond({ error: "invalid_request" }, 400); }
-				const rawCommand = rawBody.command ?? rawBody;
-				if (!rawCommand || typeof rawCommand !== "object" || !rawCommand.type) {
+				const rawCommand = rawBody && typeof rawBody === "object" && "command" in rawBody ? rawBody.command : rawBody;
+				if (!rawCommand || typeof rawCommand !== "object" || !("type" in rawCommand)) {
 					return respond({ error: "invalid_request" }, 400);
 				}
 				if (rawCommand.type !== "transfer.create" && rawCommand.type !== "transfer.dispatch" && rawCommand.type !== "transfer.receive") {
 					return respond({ error: "invalid_request" }, 400);
 				}
-				const suppliedContext = rawCommand.context;
-				if (suppliedContext && (suppliedContext.siteId !== principal.siteId || suppliedContext.poolId !== statusResult.operation.poolId)) {
+				const suppliedContext = "context" in rawCommand ? rawCommand.context : undefined;
+				if (suppliedContext !== undefined && (!suppliedContext || typeof suppliedContext !== "object" ||
+					!("siteId" in suppliedContext) || suppliedContext.siteId !== principal.siteId ||
+					!("poolId" in suppliedContext) || suppliedContext.poolId !== statusResult.operation.poolId)) {
 					return respond({ error: "unauthorized_context" }, 403);
 				}
 				const command = {
@@ -463,11 +468,11 @@ export function createHostedInventoryHandler(
 				const pool = env.INVENTORY_POOLS.getByName(statusResult.operation.poolId);
 				let transferResult;
 				try {
-					transferResult = await pool.executeStockTransfer(command, {
+					transferResult = await pool.executeStockTransfer(normalizeStockTransferCommand(command), {
 						principal: { kind: "human", id: principal.accountId, displayName: "Site Administrator", surface: "emdash" },
 					});
-				} catch (err: any) {
-					return respond({ error: "invalid_command", message: err?.message ?? "Invalid transfer command" }, 400);
+				} catch (err) {
+					return respond({ error: "invalid_command", message: err instanceof Error ? err.message : "Invalid transfer command" }, 400);
 				}
 				return respond(transferResult, transferResult.outcome === "rejected" ? 409 : 200);
 			}

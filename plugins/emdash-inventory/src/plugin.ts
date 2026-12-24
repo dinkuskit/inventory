@@ -1,3 +1,4 @@
+import { MANAGED_SKU_UNITS } from "../../../src/features/managed-sku/index.ts";
 import type { SandboxedPlugin } from "emdash/plugin";
 import { pluginResponse } from "emdash/plugin";
 import type { PluginContext } from "emdash";
@@ -61,7 +62,8 @@ function isStockPreviewInputError(error: unknown): boolean {
 
 function buildPluginSchemas() {
 	const id = z.lazy(() => z.string().check(z.minLength(1), z.maxLength(200)));
-	const qty = z.lazy(() => z.object({ value: z.string(), unit: z.string() }));
+	const unit = z.enum(MANAGED_SKU_UNITS);
+	const qty = z.lazy(() => z.object({ value: z.string(), unit }));
 	const locationsSchema = z.lazy(() => z.object({ locations: z.array(z.object({ name: z.string(), locationId: id })) }));
 	const cmdContext = z.lazy(() => z.object({ siteId: z.string(), poolId: z.string(), locationId: z.string() }));
 	const cmdRefs = z.lazy(() => z._default(z.array(z.object({ kind: z.string(), id: z.string() })), []));
@@ -77,7 +79,7 @@ function buildPluginSchemas() {
 	const operationSchema = z.lazy(() => z.object({ operationId: id, poolId: id, locationName: z.string(), locationId: z.nullable(z.string()), status: z.enum(["pending", "ready", "failed"]), failureCode: z.nullable(z.string()) }));
 	const statusSchema = z.lazy(() => z.discriminatedUnion("status", [z.object({ status: z.literal("unconnected") }), z.object({ status: z.enum(["pending", "ready", "failed"]), operation: operationSchema })]));
 	const managedSkuIdentitySchema = z.lazy(() => z.strictObject({ inventorySkuId: id, sku: z.string(), displayName: z.string() }));
-	const managedSkuSchema = z.lazy(() => z.extend(managedSkuIdentitySchema, { unit: z.literal("each") }));
+	const managedSkuSchema = z.lazy(() => z.extend(managedSkuIdentitySchema, { unit }));
 	const managedSkuListSchema = z.lazy(() => z.strictObject({ skus: z.array(managedSkuSchema) }));
 
 	const previewEffectBalanceSchema = z.lazy(() => z.object({ onHand: qty, reserved: qty, available: qty, version: z.string() }));
@@ -119,7 +121,7 @@ function buildPluginSchemas() {
 		}),
 		payload: z.object({
 			skuId: z.string(),
-			delta: z.strictObject({ value: z.string(), unit: z.string() }),
+			delta: z.strictObject(qty.shape),
 		}),
 		reason: z.strictObject({ note: z.string() }),
 		references: z._default(z.array(z.strictObject({ kind: z.string(), id: z.string() })), []),
@@ -165,9 +167,9 @@ function buildPluginSchemas() {
 
 	const openingEffectBalanceSchema = z.lazy(() => z.strictObject({
 		...previewEffectBalanceSchema.shape,
-		outgoingTransferCommitted: z.object({ value: z.string(), unit: z.string() }),
-		expected: z.object({ value: z.string(), unit: z.string() }),
-		inTransit: z.object({ value: z.string(), unit: z.string() }),
+		outgoingTransferCommitted: qty,
+		expected: qty,
+		inTransit: qty,
 	}));
 	const openingPreviewSchema = z.lazy(() => z.extend(z.omit(adjustmentPreviewSchema, { warnings: true }), {
 		schema: z.literal("dinkuskit.inventory.opening-balance-preview/v1"),
@@ -176,17 +178,20 @@ function buildPluginSchemas() {
 		reason: z.strictObject({ code: z.string(), note: z.string() }),
 		warning: z.string(),
 	}));
+	const balanceSchema = z.lazy(() => z.object({ ...openingEffectBalanceSchema.shape, hasStockHistory: z.boolean() }));
+	const stockReadSchema = z.lazy(() => z.object({ ok: z.literal(true), balance: z.object({ outcome: z.literal("found"), balance: balanceSchema }) }));
 	const openingEligibilitySchema = z.lazy(() => z.object({
+		sku: z.object({ inventorySkuId: id, unit }),
 		schema: z.literal("dinkuskit.inventory.opening-balance-eligibility-read-result/v1"),
 		key: z.object({ poolId: z.string(), skuId: z.string(), locationId: z.string() }),
 		eligibility: z.enum(["eligible", "history_exists"]),
 		location: z.object({ locationId: z.string(), status: z.literal("active") }),
-		balance: z.nullable(z.catchall(z.extend(openingEffectBalanceSchema, { hasStockHistory: z.boolean() }), z.unknown())),
+		balance: z.nullable(balanceSchema),
 		hasStockHistory: z.boolean(),
 	}));
 	const openingCommandSchema = z.lazy(() => z.extend(stockCommandSchema, {
 		type: z.literal("stock.opening_balance"),
-		payload: z.strictObject({ skuId: z.string(), quantity: z.strictObject({ value: z.string(), unit: z.string() }) }),
+		payload: z.strictObject({ skuId: z.string(), quantity: z.strictObject(qty.shape) }),
 		reason: openingPreviewSchema.shape.reason,
 		expectedVersions: stockCommandSchema.shape.expectedVersions.check(z.length(1)),
 	}));
@@ -209,7 +214,7 @@ function buildPluginSchemas() {
 	]));
 	const registrationIntentSchema = z.lazy(() => z.discriminatedUnion("status", [
 		// A form from an older build may have omitted an untouched input. Read it for recovery only.
-		z.strictObject({ ...registrationBaseSchema.shape, status: z.literal("pending"), sku: z.optional(z.string()), displayNameIfNew: z.optional(z.string()) }),
+		z.strictObject({ ...registrationBaseSchema.shape, status: z.literal("pending"), sku: z.optional(z.string()), displayNameIfNew: z.optional(z.string()), unit: z.optional(unit) }),
 		z.strictObject({ ...registrationBaseSchema.shape, status: z.literal("committed"), inventorySku: managedSkuIdentitySchema }),
 		z.strictObject({ ...registrationBaseSchema.shape, status: z.literal("rejected"), code: z.string(), message: z.optional(z.string()) }),
 	]));
@@ -257,7 +262,7 @@ function buildPluginSchemas() {
 	const interactionSchema = z.lazy(() => z.union([
 		z.object({ type: z.literal("page_load"), page: z.literal("/inventory") }),
 		z.object({ type: z.literal("block_action"), action_id: z.string(), block_id: z.optional(z.string()), value: z.optional(z.unknown()) }),
-		z.object({ type: z.literal("form_submit"), action_id: z.string(), block_id: z.optional(z.string()), values: z.any() }),
+		z.object({ type: z.literal("form_submit"), action_id: z.string(), block_id: z.optional(z.string()), values: z.catchall(z.object({}), z.string()) }),
 	]));
 	const errorBodySchema = z.lazy(() => z.object({ error: z.string(), message: z.optional(z.string()) }));
 	const operationsListSchema = z.lazy(() => z.object({ operations: z.array(operationSchema) }));
@@ -287,6 +292,8 @@ function buildPluginSchemas() {
 		openingEffectBalanceSchema,
 		openingPreviewSchema,
 		openingEligibilitySchema,
+		stockReadSchema,
+		unit,
 		openingCommandSchema,
 		openingProgressSchema,
 		openingIntentSchema,
@@ -338,14 +345,15 @@ function terminalPage(title: string, desc: string, clearAction: string, cmdId: s
 		twoButtons(clearAction, "Back to Inventory", cmdId, "refresh", "Refresh Inventory", undefined),
 	]);
 }
-function selectField(action_id: string, label: string, options: any[], initial_value?: string) { return { type: "select" as const, action_id, label, options, initial_value }; }
+function selectField(action_id: string, label: string, options: SelectOption[], initial_value?: string) { return { type: "select" as const, action_id, label, options, initial_value }; }
 function textField(action_id: string, label: string) { return { type: "text_input" as const, action_id, label }; }
-function registrationForm(sku?: string, displayName?: string): Block {
+function registrationForm(sku?: string, displayName?: string, unit = "each"): Block {
 	return {
 		type: "form", block_id: "register-sku",
 		fields: [
 			{ ...textField("sku", "Visible Commerce SKU"), initial_value: sku },
 			{ ...textField("display_name", "Display name"), initial_value: displayName },
+			selectField("unit", "Stock unit", MANAGED_SKU_UNITS.map(value => ({ value, label: value })), unit),
 		],
 		submit: { label: "Register SKU for Inventory", action_id: "register_sku" },
 	};
@@ -620,23 +628,21 @@ async function executeStockConfirm(
 	if (!record) return render(ctx, adminId);
 	const parsed = schema.safeParse(record.value);
 	if (!parsed.success) return render(ctx, adminId);
-	const intent = parsed.data as any;
+	const intent = parsed.data;
 	requireOriginatingAdministrator(intent.initiatingAdminId, adminId);
 	if ((intent.status !== "preview" && intent.status !== "pending") || intent.command.commandId !== targetCommandId) return render(ctx, adminId);
 	let revision: string | null = record.revision;
-	let frozen: any;
+	let frozen = intent;
 	if (intent.status === "preview") {
 		if (intent.expiresAt <= Date.now()) {
 			await ctx.kv.compareAndDelete(key, record.revision);
 			return notice("Preview expired", "The preview has expired. Prepare it again.");
 		}
-		const pending = { ...intent, status: "pending" };
+		const pending = { ...intent, status: "pending" as const };
 		const cas = await ctx.kv.compareAndSet(key, record.revision, pending);
 		if (!cas.applied) return render(ctx, adminId);
 		revision = (cas as { revision?: string }).revision ?? null;
 		frozen = pending;
-	} else {
-		frozen = intent;
 	}
 	let response: Response;
 	let body: unknown;
@@ -698,6 +704,7 @@ async function executeRegistration(
 				commandId: parsed.data.commandId,
 				sku: parsed.data.sku,
 				displayNameIfNew: parsed.data.displayNameIfNew,
+				unit: parsed.data.unit,
 			}),
 		}));
 	} catch {
@@ -715,7 +722,7 @@ async function executeRegistration(
 
 async function executeLocationMoveConfirm(ctx: PluginContext, adminId: string, token: string, siteId: string, targetCommandId: unknown): Promise<BlockResponse> {
 	if (typeof targetCommandId !== "string" || !targetCommandId.trim()) return render(ctx, adminId);
-	const record = await ctx.kv.getVersioned<any>(LOC_MOVE_KEY);
+	const record = await ctx.kv.getVersioned<unknown>(LOC_MOVE_KEY);
 	if (!record) return render(ctx, adminId);
 	const s = schemas();
 	const parsed = s.locationMoveIntentSchema.safeParse(record.value);
@@ -740,29 +747,34 @@ async function executeLocationMoveConfirm(ctx: PluginContext, adminId: string, t
 	}
 
 	const headers = apiHeaders(token, siteId);
-	const send = async (type: string, suffix: string, payload: any, expectedVersions: any[]) => {
+	const send = async (type: string, suffix: string, payload: object, expectedVersions: { transferId: string; version: string }[]) => {
 		try {
 			const commandId = `${frozen.commandId}:${suffix}`;
 			const { response: res, body } = await fetchJson(ctx, SERVICE + "/v1/transfers", {
 				method: "POST", headers,
 				body: JSON.stringify({ command: { schema: CMD_SCHEMA, commandId, type, payload, references: [], expectedVersions } }),
 			});
-			const raw = body as { commandId?: string };
-			if (raw?.commandId !== commandId) return null;
-			return { ok: res.ok, status: res.status, raw: body as any };
+			const raw = z.object({
+				commandId: z.string(), schema: z.optional(z.string()), outcome: z.string(),
+				code: z.optional(z.string()), message: z.optional(z.string()),
+				transfer: z.optional(z.object({ transferId: z.string(), version: z.union([z.string(), z.number().check(z.int(), z.positive())]) })),
+				receipt: z.optional(z.object({ receiptId: z.string(), committedAt: z.string() })),
+			}).parse(body);
+			if (raw.commandId !== commandId) return null;
+			return { ok: res.ok, status: res.status, raw };
 		} catch { return null; }
 	};
 
 	let tid = frozen.transferId;
 	let tver = frozen.transferVersion ?? "1";
 
-	const updateKv = async (val: any) => {
+	const updateKv = async (val: LocationMoveIntent) => {
 		if (revision) {
 			const cas = await ctx.kv.compareAndSet(LOC_MOVE_KEY, revision, val);
 			if (cas.applied && cas.revision) revision = cas.revision;
 		}
 	};
-	const fail = async (raw: any, fallback: string) => {
+	const fail = async (raw: { code?: string; message?: string }, fallback: string) => {
 		await updateKv({ status: "rejected", initiatingAdminId: frozen.initiatingAdminId, commandId: frozen.commandId, code: raw?.code ?? fallback, message: raw?.message });
 		return render(ctx, adminId);
 	};
@@ -892,7 +904,7 @@ async function render(ctx: PluginContext, adminId: string, draft?: StockPreviewD
 		return terminalPage("Initial stock rejected", `Rejected code: ${opening.code}.`, "clear_opening_balance_result", opening.commandId, true);
 	}
 
-	const moveRaw = await ctx.kv.getVersioned<any>(LOC_MOVE_KEY);
+	const moveRaw = await ctx.kv.getVersioned<unknown>(LOC_MOVE_KEY);
 	if (moveRaw) {
 		const moveParsed = s.locationMoveIntentSchema.safeParse(moveRaw.value);
 		if (!moveParsed.success) return notice("Location move requires its originating administrator", "This move is preserved.");
@@ -960,7 +972,8 @@ async function render(ctx: PluginContext, adminId: string, draft?: StockPreviewD
 				return await render(ctx, adminId);
 			} else {
 					const p = intent.preview;
-					const deltaSign = Number(p.effect.onHandDelta.value) > 0 ? `+${p.effect.onHandDelta.value}` : p.effect.onHandDelta.value;
+					const delta = p.effect.onHandDelta.value;
+					const deltaSign = delta.startsWith("-") ? delta : `+${delta}`;
 					const blocks: Block[] = [
 						alert(
 							`Confirm Stock Adjustment: ${deltaSign} ${p.effect.onHandDelta.unit}`,
@@ -1030,16 +1043,16 @@ async function render(ctx: PluginContext, adminId: string, draft?: StockPreviewD
 
 	if (selectedSkuId && activeLocation) {
 		try {
-			const stockRaw: any = await api(ctx, session.token, session.siteId, `/v1/stock?sku_id=${encodeURIComponent(selectedSkuId)}&location_id=${encodeURIComponent(activeLocation.locationId)}`);
-			if (stockRaw?.ok && stockRaw?.balance?.outcome === "found") {
-				const b = stockRaw.balance.balance;
-				if (b?.hasStockHistory) stockBalance = {
+			const stockRaw = s.stockReadSchema.safeParse(await api(ctx, session.token, session.siteId, `/v1/stock?sku_id=${encodeURIComponent(selectedSkuId)}&location_id=${encodeURIComponent(activeLocation.locationId)}`));
+			if (stockRaw.success) {
+				const b = stockRaw.data.balance.balance;
+				if (b.hasStockHistory && [b.onHand, b.reserved, b.outgoingTransferCommitted, b.available, b.expected, b.inTransit].every(q => q.unit === selectedSku.unit)) stockBalance = {
 					onHand: `${b.onHand.value} ${b.onHand.unit}`,
 					reserved: `${b.reserved.value} ${b.reserved.unit}`,
-					outgoingTransferCommitted: `${b.outgoingTransferCommitted?.value ?? "0"} ${b.onHand.unit}`,
+					outgoingTransferCommitted: `${b.outgoingTransferCommitted.value} ${b.onHand.unit}`,
 					available: `${b.available.value} ${b.available.unit}`,
-					expected: `${b.expected?.value ?? "0"} ${b.onHand.unit}`,
-					inTransit: `${b.inTransit?.value ?? "0"} ${b.onHand.unit}`,
+					expected: `${b.expected.value} ${b.onHand.unit}`,
+					inTransit: `${b.inTransit.value} ${b.onHand.unit}`,
 					version: b.version,
 				};
 			}
@@ -1049,7 +1062,8 @@ async function render(ctx: PluginContext, adminId: string, draft?: StockPreviewD
  if (selectedSkuId && activeLocation && !stockBalance) {
   try {
    const eligibility = s.openingEligibilitySchema.parse(await api(ctx, session.token, session.siteId, `/v1/stock/opening/eligibility?sku_id=${encodeURIComponent(selectedSkuId)}&location_id=${encodeURIComponent(activeLocation.locationId)}`));
-   openingEligible = eligibility.key.poolId === result.operation.poolId && eligibility.key.skuId === selectedSkuId && eligibility.key.locationId === activeLocation.locationId && eligibility.location.locationId === activeLocation.locationId && eligibility.eligibility === "eligible" && !eligibility.hasStockHistory;
+   openingEligible = eligibility.sku.inventorySkuId === selectedSkuId && eligibility.sku.unit === selectedSku.unit &&
+    eligibility.key.poolId === result.operation.poolId && eligibility.key.skuId === selectedSkuId && eligibility.key.locationId === activeLocation.locationId && eligibility.location.locationId === activeLocation.locationId && eligibility.eligibility === "eligible" && !eligibility.hasStockHistory;
   } catch { /* Missing or unavailable authoritative eligibility offers no mutation. */ }
  }
 
@@ -1121,7 +1135,7 @@ async function clearIntentIfMatching(ctx: PluginContext, key: string, adminId: s
 	if (typeof commandId !== "string" || !commandId.trim()) return;
 	const record = await ctx.kv.getVersioned<unknown>(key);
 	if (!record || !record.value || typeof record.value !== "object") return;
-	const v = record.value as any;
+	const v = record.value as { status: string; initiatingAdminId: string; commandId?: string; command?: { commandId: string } };
 	if (!validStatuses.includes(v.status)) return;
 	requireOriginatingAdministrator(v.initiatingAdminId, adminId);
 	const cmdId = v.commandId ?? v.command?.commandId;
@@ -1160,7 +1174,7 @@ async function handleAdmin(routeCtx: { input: unknown; user?: { id?: string } },
 			const stored = await readSession(ctx);
 			if (!stored || stored.session.phase !== "token" || stored.session.expiresAt <= Date.now()) return render(ctx, adminId);
 
-			const existingIntentRecord = await ctx.kv.getVersioned<any>(LOC_MOVE_KEY);
+			const existingIntentRecord = await ctx.kv.getVersioned<unknown>(LOC_MOVE_KEY);
 			if (existingIntentRecord) {
 				const existingParsed = s.locationMoveIntentSchema.safeParse(existingIntentRecord.value);
 				if (!existingParsed.success) return notice("Location move requires originating administrator", "Resolve preserved request first.");
@@ -1202,7 +1216,7 @@ async function handleAdmin(routeCtx: { input: unknown; user?: { id?: string } },
 				destinationLocationName: toLoc.name,
 				skuId: skuVal,
 				skuDisplayName: foundSku.displayName,
-				quantity: { value: qtyVal, unit: "each" },
+				quantity: { value: qtyVal, unit: foundSku.unit },
 				expiresAt: Date.now() + 5 * 60 * 1000,
 			};
 
@@ -1221,13 +1235,14 @@ async function handleAdmin(routeCtx: { input: unknown; user?: { id?: string } },
 				requireOriginatingAdministrator(prior.data.initiatingAdminId, adminId);
 				return notice("SKU registration pending", "Retry or resolve the existing registration before replacing it.");
 			}
+			const unit = s.unit.parse(interaction.values.unit ?? "each");
 			const sku = s.registrationField.safeParse(interaction.values?.sku);
 			const displayName = s.registrationField.safeParse(interaction.values?.display_name);
 			if (!sku.success || !displayName.success) {
 				const labels = !sku.success && !displayName.success ? "Visible Commerce SKU and Display name" : !sku.success ? "Visible Commerce SKU" : "Display name";
 				return page([
 					alert("Check the SKU details", `Use 1 to 200 characters for ${labels}.`),
-					registrationForm(sku.data, displayName.data),
+					registrationForm(sku.data, displayName.data, unit),
 					button("refresh", "Back to Inventory"),
 				]);
 			}
@@ -1237,6 +1252,7 @@ async function handleAdmin(routeCtx: { input: unknown; user?: { id?: string } },
 				commandId: crypto.randomUUID(),
 				sku: sku.data,
 				displayNameIfNew: displayName.data,
+				unit,
 			};
 			const saved = await ctx.kv.compareAndSet(SKU_REG_KEY, null, pending);
 			if (!saved.applied) return render(ctx, adminId);
@@ -1257,14 +1273,14 @@ async function handleAdmin(routeCtx: { input: unknown; user?: { id?: string } },
 			const locationsData = s.locationsSchema.parse(await api(ctx, stored.session.token, stored.session.siteId, "/v1/locations"));
 			if (!locationsData.locations.some(l => l.locationId === interaction.values.location_id)) return notice("Location not found", "The selected location is not active in this inventory operation.");
 			const eligibility = s.openingEligibilitySchema.parse(await api(ctx, stored.session.token, stored.session.siteId, "/v1/stock/opening/eligibility?sku_id=" + encodeURIComponent(interaction.values.sku_id) + "&location_id=" + encodeURIComponent(interaction.values.location_id)));
-			if (eligibility.key.skuId !== interaction.values.sku_id || eligibility.key.locationId !== interaction.values.location_id || eligibility.location.locationId !== interaction.values.location_id) return notice("Initial stock unavailable", "The authoritative SKU or location identity did not match the request.");
+			if (eligibility.sku.inventorySkuId !== interaction.values.sku_id || eligibility.key.skuId !== interaction.values.sku_id || eligibility.key.locationId !== interaction.values.location_id || eligibility.location.locationId !== interaction.values.location_id) return notice("Initial stock unavailable", "The authoritative SKU or location identity did not match the request.");
 			if (eligibility.eligibility !== "eligible" || eligibility.hasStockHistory) return notice("Initial stock unavailable", "This SKU-location has physical stock history, including zero balances. Review it as an adjustment.");
 			let previewRaw: unknown;
 			try {
 				previewRaw = await api(ctx, stored.session.token, stored.session.siteId, "/v1/stock/opening/preview", {
 					locationId: interaction.values.location_id,
 					skuId: interaction.values.sku_id,
-					quantity: { value: interaction.values.quantity_value, unit: "each" },
+					quantity: { value: interaction.values.quantity_value, unit: eligibility.sku.unit },
 					reason: { code: "physical_count", note: "Set Initial Stock after reviewing the authoritative SKU-location history" },
 					references: [],
 				});
@@ -1276,7 +1292,9 @@ async function handleAdmin(routeCtx: { input: unknown; user?: { id?: string } },
 				});
 			}
 			const preview = s.openingPreviewSchema.parse(previewRaw);
-			if (preview.context.siteId !== stored.session.siteId) return notice("Inventory identity changed", SITE_IDENTITY_DESC);
+			if (preview.effect.onHandDelta.unit !== eligibility.sku.unit || preview.effect.skuId !== eligibility.key.skuId ||
+				preview.context.locationId !== eligibility.key.locationId || preview.context.poolId !== eligibility.key.poolId ||
+				preview.context.siteId !== stored.session.siteId) return notice("Inventory identity changed", SITE_IDENTITY_DESC);
 			const command: OpeningCommand = {
 				schema: CMD_SCHEMA,
 				commandId: crypto.randomUUID(),
@@ -1313,6 +1331,9 @@ async function handleAdmin(routeCtx: { input: unknown; user?: { id?: string } },
 			const targetLocation = locationsData.locations.find(l => l.locationId === locId);
 			if (!targetLocation) return notice("Location not found", "The selected location is not active in this inventory operation.");
 
+			const skuList = s.managedSkuListSchema.parse(await api(ctx, stored.session.token, stored.session.siteId, "/v1/skus"));
+			const sku = skuList.skus.find(item => item.inventorySkuId === interaction.values.sku_id);
+			if (!sku) return notice("SKU not registered", "SKU not registered.");
 			await setKvKey(ctx, "state:selected-location", locId);
 			await setKvKey(ctx, "state:selected-sku", interaction.values.sku_id);
 
@@ -1321,7 +1342,7 @@ async function handleAdmin(routeCtx: { input: unknown; user?: { id?: string } },
 				previewRaw = await api(ctx, stored.session.token, stored.session.siteId, "/v1/stock/adjust/preview", {
 					locationId: locId,
 					skuId: interaction.values.sku_id,
-					delta: { value: interaction.values.delta_value, unit: "each" },
+					delta: { value: interaction.values.delta_value, unit: sku.unit },
 					reason: { note: interaction.values.note },
 				});
 			} catch (err) {
@@ -1337,7 +1358,8 @@ async function handleAdmin(routeCtx: { input: unknown; user?: { id?: string } },
 				throw err;
 			}
 			const preview = s.adjustmentPreviewSchema.parse(previewRaw);
-			if (preview.context.siteId !== stored.session.siteId) return notice("Inventory identity changed", SITE_IDENTITY_DESC);
+			if (preview.effect.onHandDelta.unit !== sku.unit || preview.effect.skuId !== sku.inventorySkuId ||
+				preview.context.locationId !== locId || preview.context.siteId !== stored.session.siteId) return notice("Inventory identity changed", SITE_IDENTITY_DESC);
 			const commandId = crypto.randomUUID();
 			const command: StockCommand = {
 				schema: CMD_SCHEMA,

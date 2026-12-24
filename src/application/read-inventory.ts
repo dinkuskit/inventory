@@ -60,6 +60,9 @@ export function createReadSkuLocationBalance(
 	): Promise<SkuLocationBalanceReadResult> {
 		const key = normalizeReadSkuLocationBalanceInput(input);
 		const balance = await store.readBalance(key);
+		if (balance && stockUnit(balance) !== (await store.readManagedSku(key))?.unit) {
+			throw new InconsistentSkuStockUnitError();
+		}
 		return balance === null
 			? {
 					schema: BALANCE_READ_RESULT_SCHEMA,
@@ -89,6 +92,7 @@ export function createReadOpeningBalanceEligibility(
 				throw new Error("location_not_active");
 			}
 			const balance = transaction.getBalance(key);
+			if (balance && stockUnit(balance) !== sku.unit) throw new InconsistentSkuStockUnitError();
 			return {
 				schema: OPENING_BALANCE_ELIGIBILITY_READ_RESULT_SCHEMA,
 				key,
@@ -225,7 +229,7 @@ function stockUnit(balance: BalanceRecord): string {
 	return units[0];
 }
 
-function quantity(value: string, unit: string): ExactQuantity {
+function quantity(value: string, unit: ExactQuantity["unit"]): ExactQuantity {
 	return { value, unit };
 }
 
@@ -235,7 +239,7 @@ function stockFromValues(
 	outgoingTransferCommitted: string,
 	expected: string,
 	inTransit: string,
-	unit: string,
+	unit: ExactQuantity["unit"],
 ): StockQuantities {
 	return {
 		onHand: quantity(sumExactDecimals([onHand]), unit),
@@ -255,7 +259,7 @@ function stockFromValues(
 
 function totalStock(
 	locations: readonly SkuStockLocation[],
-	unit: string,
+	unit: ExactQuantity["unit"],
 ): StockQuantities {
 	const onHand = sumExactDecimals(
 		locations.map((location) => location.stock.onHand.value),

@@ -118,10 +118,10 @@ test("micro-schema preserves full zod/mini issue metadata across primitives, bou
 	assert.deepEqual(strictMicro.parse({ a: "two" }).c, []);
 
 	assertFullParity(
-		z.object({ values: z.any() }),
-		zodMini.object({ values: zodMini.any() }),
+		z.object({ values: z.unknown() }),
+		zodMini.object({ values: zodMini.unknown() }),
 		[{}, { values: undefined }, { values: 1 }],
-		"nonoptional any",
+		"nonoptional unknown",
 	);
 
 	assertFullParity(

@@ -205,7 +205,7 @@ export function executeAdjustStockInTransaction(
 		);
 	}
 
-	const unit = command.payload.delta.unit;
+	const unit = managedSku.unit;
 	const nextOnHand = addExactDecimal(
 		before.onHand.value,
 		command.payload.delta.value,
@@ -245,7 +245,7 @@ export function executeAdjustStockInTransaction(
 			{
 				skuId: command.payload.skuId,
 				locationId: command.context.locationId,
-				onHandDelta: command.payload.delta,
+				onHandDelta: { value: command.payload.delta.value, unit },
 				reservedDelta: zero,
 				balanceBefore: quantities(before),
 				balanceAfter: quantities(after),

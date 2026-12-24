@@ -247,7 +247,7 @@ export function createPreviewStockAdjustment(
 					previewError("sku_unit_mismatch");
 				}
 
-				const unit = normalized.payload.delta.unit;
+				const unit = managedSku.unit;
 				const nextOnHand = addExactDecimal(
 					before.onHand.value,
 					normalized.payload.delta.value,
@@ -305,7 +305,7 @@ export function createPreviewStockAdjustment(
 					effect: {
 						skuId: normalized.payload.skuId,
 						locationId: normalized.context.locationId,
-						onHandDelta: normalized.payload.delta,
+						onHandDelta: { value: normalized.payload.delta.value, unit },
 						reservedDelta: zero,
 						balanceBefore: quantities(before),
 						balanceAfter: quantities(after),

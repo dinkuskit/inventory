@@ -188,6 +188,14 @@ function durableRejection(
 	return result;
 }
 
+function assertHoldUnit(transaction: InventoryTransaction, hold: ReservationRecord, balance: BalanceRecord) {
+	const unit = hold.quantity.unit;
+	if (unit !== hold.originalQuantity.unit || unit !== balance.onHand.unit ||
+		unit !== transaction.getManagedSku(hold.skuId)?.unit) {
+		throw new Error("Reservation, balance and SKU units disagree.");
+	}
+}
+
 function applyReservedDelta(
 	before: BalanceRecord,
 	reservedDelta: string,
@@ -249,7 +257,7 @@ function applyUnpackDelta(before: BalanceRecord, quantity: string): BalanceRecor
 	return next;
 }
 
-function zero(unit: string): ExactQuantity {
+function zero(unit: ExactQuantity["unit"]): ExactQuantity {
 	return { value: "0", unit };
 }
 
@@ -456,8 +464,8 @@ export function executeReserveStockInTransaction(
 		poolId: command.context.poolId,
 		locationId: command.context.locationId,
 		skuId: command.payload.skuId,
-		quantity: command.payload.quantity,
-		originalQuantity: command.payload.quantity,
+		quantity: { value: command.payload.quantity.value, unit: managedSku.unit },
+		originalQuantity: { value: command.payload.quantity.value, unit: managedSku.unit },
 		orderLine: command.payload.orderLine,
 		status: "not_shipped",
 		version: "1",
@@ -478,7 +486,7 @@ export function executeReserveStockInTransaction(
 		poolId: command.context.poolId,
 		reservationBefore: null,
 		reservationAfter: reservation,
-		effects: [effect(before, after, command.payload.quantity)],
+		effects: [effect(before, after, reservation.quantity)],
 		references: command.references,
 		createReceiptId: dependencies.createReceiptId,
 	});
@@ -563,6 +571,7 @@ export function executeReleaseStockInTransaction(
 		throw new Error("An active reservation is missing its balance row.");
 	}
 
+	assertHoldUnit(transaction, current, before);
 	const after = applyReservedDelta(
 		before,
 		`-${current.quantity.value}`,
@@ -671,6 +680,7 @@ export function executePackStockInTransaction(
 	if (before === null) {
 		throw new Error("An active reservation is missing its balance row.");
 	}
+	assertHoldUnit(transaction, current, before);
 	if (compareExactDecimal(before.reserved.value, current.quantity.value) < 0) {
 		throw new Error("Reserved stock is short of the packed hold.");
 	}
@@ -818,6 +828,7 @@ export function executePackAllStockInTransaction(
 			originals.set(key, loaded);
 			before = loaded;
 		}
+		assertHoldUnit(transaction, current, before);
 		if (compareExactDecimal(before.reserved.value, current.quantity.value) < 0) {
 			throw new Error("Reserved stock is short of the packed hold.");
 		}
@@ -1112,6 +1123,7 @@ export function executePackSomeStockInTransaction(
 	if (before === null) {
 		throw new Error("An active reservation is missing its balance row.");
 	}
+	assertHoldUnit(transaction, current, before);
 	if (
 		compareExactDecimal(before.reserved.value, command.payload.quantity.value) < 0
 	) {
@@ -1260,6 +1272,7 @@ export function executeUnpackStockInTransaction(
 		throw new Error("A packed reservation is missing its balance row.");
 	}
 
+	assertHoldUnit(transaction, current, before);
 	const after = applyUnpackDelta(before, packedQuantity);
 	const unpackedAt = committedAtFrom(dependencies.now);
 	assertReservationTransition(current.status, "not_shipped");

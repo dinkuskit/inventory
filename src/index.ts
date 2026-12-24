@@ -29,6 +29,8 @@ export {
 export {
 	InvalidManagedSkuCommandError,
 	MANAGED_SKU_UNIT,
+	MANAGED_SKU_UNITS,
+	convertInboundPackQuantity,
 	REGISTER_MANAGED_SKU_TYPE,
 	digestRegisterManagedSkuCommand,
 	normalizeRegisterManagedSkuCommand,
@@ -36,6 +38,7 @@ export {
 export type {
 	InventorySkuIdentity,
 	ManagedSkuRecord,
+	ManagedSkuUnit,
 	RegisterManagedSkuCommandV1,
 	RegisterManagedSkuRejectionCode,
 	RegisterManagedSkuResult,
@@ -396,5 +399,6 @@ export type {
 	StockReservationCommit,
 } from "./storage/inventory-store.ts";
 
+export { createLocalSingleStoreInventory } from "./features/local-store/index.ts";
 export * from "./features/hosted-onboarding/index.ts";
 export * from "./features/store-connect/index.ts";

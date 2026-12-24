@@ -1,3 +1,5 @@
+import { managedSkuTable, widenManagedSkuUnits } from "../storage/managed-sku-schema.ts";
+
 export const CLOUDFLARE_INVENTORY_SCHEMA =
 	"dinkuskit.inventory.cloudflare-schema-status/v1" as const;
 export const CLOUDFLARE_INVENTORY_SCHEMA_VERSION = 9 as const;
@@ -126,22 +128,7 @@ function assertV4Schema(storage: DurableObjectStorage): void {
 }
 
 function createManagedSkuTable(storage: DurableObjectStorage): void {
-	storage.sql
-		.exec(
-			`CREATE TABLE inventory_skus (
-				pool_id TEXT NOT NULL,
-				inventory_sku_id TEXT NOT NULL,
-				sku TEXT NOT NULL,
-				display_name TEXT NOT NULL,
-				unit TEXT NOT NULL CHECK (unit = 'each'),
-				version INTEGER NOT NULL CHECK (version = 1),
-				registered_at TEXT NOT NULL,
-				registered_by_json TEXT NOT NULL,
-				PRIMARY KEY (pool_id, inventory_sku_id),
-				UNIQUE (pool_id, sku)
-			) STRICT`,
-		)
-		.toArray();
+	storage.sql.exec(managedSkuTable).toArray();
 }
 
 function createStockTransferTable(storage: DurableObjectStorage): void {
@@ -582,6 +569,10 @@ export function initializeCloudflareInventorySchema(
 	storage.transactionSync(() => {
 		const existingTables = inventoryTables(storage);
 		if (existingTables.length > 0) {
+			if (existingTables.includes("inventory_skus")) {
+				const [table] = storage.sql.exec("SELECT sql FROM sqlite_schema WHERE name = 'inventory_skus'").toArray();
+				widenManagedSkuUnits(String(table.sql), (statement) => storage.sql.exec(statement).toArray());
+			}
 			if (sameStrings(existingTables, [...CLOUDFLARE_INVENTORY_TABLES])) {
 				const versions = migrationVersions(storage);
 				if (versions.includes(9)) {

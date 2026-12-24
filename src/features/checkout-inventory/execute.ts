@@ -300,7 +300,7 @@ function evaluateReserve(
 				"This SKU is not set up for inventory.",
 			);
 		}
-		if (managedSku.unit !== "each") {
+		if (managedSku.unit !== (line.unit ?? "each")) {
 			return durableRejection(
 				transaction,
 				reserveCommandId,
@@ -341,9 +341,9 @@ function evaluateReserve(
 				);
 			}
 			if (
-				loaded.onHand.unit !== "each" ||
-				loaded.reserved.unit !== "each" ||
-				loaded.available.unit !== "each"
+				loaded.onHand.unit !== managedSku.unit ||
+				loaded.reserved.unit !== managedSku.unit ||
+				loaded.available.unit !== managedSku.unit
 			) {
 				return durableRejection(
 					transaction,
@@ -378,8 +378,8 @@ function evaluateReserve(
 			poolId: request.binding.poolId,
 			locationId: request.binding.defaultFulfillmentLocationId,
 			skuId: line.skuId,
-			quantity: { value: line.quantity, unit: "each" },
-			originalQuantity: { value: line.quantity, unit: "each" },
+			quantity: { value: line.quantity, unit: managedSku.unit },
+			originalQuantity: { value: line.quantity, unit: managedSku.unit },
 			orderLine,
 			status: "not_shipped",
 			version: "1",
@@ -393,7 +393,7 @@ function evaluateReserve(
 		created.push(reservation);
 		holds.push({ before: null, after: reservation });
 		effects.push(
-			effect(before, after, { value: line.quantity, unit: "each" }),
+			effect(before, after, reservation.quantity),
 		);
 	}
 
@@ -514,6 +514,11 @@ function evaluateRelease(
 			}
 			originals.set(key, loaded);
 			before = loaded;
+		}
+		if (current.quantity.unit !== current.originalQuantity.unit ||
+			current.quantity.unit !== before.onHand.unit ||
+			current.quantity.unit !== transaction.getManagedSku(current.skuId)?.unit) {
+			throw new Error("Checkout hold and SKU units disagree.");
 		}
 		const after = applyReservedDelta(before, `-${current.quantity.value}`);
 		working.set(key, after);

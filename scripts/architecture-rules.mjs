@@ -13,6 +13,7 @@ const FEATURE_IDS = [
 	"dinkus.checkout-inventory",
 	"dinkus.hosted-onboarding",
 	"dinkus.store-connect",
+	"dinkus.local-store",
 ];
 
 const FEATURE_STRUCTURE = new Map([
@@ -26,12 +27,30 @@ const FEATURE_STRUCTURE = new Map([
 	["dinkus.checkout-inventory", "migrated feature"],
 	["dinkus.hosted-onboarding", "migrated feature"],
 	["dinkus.store-connect", "migrated feature"],
+	["dinkus.local-store", "migrated feature"],
 ]);
 
 const FEATURE_SHARED_DEPENDENCIES = new Map([
 	[
+		"local-store",
+		new Set([
+			"src/application/location-registry.ts",
+			"src/application/preview-confirm-opening-balance.ts",
+			"src/application/read-inventory.ts",
+			"src/domain/location-registry.ts",
+			"src/domain/opening-balance.ts",
+			"src/storage/inventory-store.ts",
+			"src/features/managed-sku/index.ts",
+			"src/features/stock-adjustment/index.ts",
+			"src/features/stock-transfer/index.ts",
+			"src/features/stock-reservation/index.ts",
+			"src/features/checkout-inventory/index.ts",
+		]),
+	],
+	[
 		"managed-sku",
 		new Set([
+			"src/domain/exact-decimal.ts",
 			"src/domain/opening-balance.ts",
 			"src/storage/inventory-store.ts",
 		]),
@@ -47,6 +66,7 @@ const FEATURE_SHARED_DEPENDENCIES = new Map([
 	[
 		"stock-transfer",
 		new Set([
+			"src/features/managed-sku/index.ts",
 			"src/domain/exact-decimal.ts",
 			"src/domain/opening-balance.ts",
 			"src/storage/inventory-store.ts",
@@ -63,6 +83,7 @@ const FEATURE_SHARED_DEPENDENCIES = new Map([
 	[
 		"checkout-inventory",
 		new Set([
+			"src/features/managed-sku/index.ts",
 			"src/domain/exact-decimal.ts",
 			"src/domain/opening-balance.ts",
 			"src/storage/inventory-store.ts",
@@ -78,6 +99,7 @@ const REQUIRED_FILES = [
 	"scripts/check-architecture.mjs",
 	"scripts/architecture-rules.mjs",
 	"src/domain/exact-decimal.ts",
+	"src/features/local-store/index.ts",
 	"src/features/managed-sku/domain.ts",
 	"src/features/managed-sku/index.ts",
 	"src/features/managed-sku/register.ts",
@@ -329,6 +351,9 @@ export async function auditInventoryArchitecture(rootInput) {
 		findings.push("package verify:full must use the canonical verifier");
 	}
 	const rootEntry = await readFile(join(root, "src/index.ts"), "utf8");
+	if (!rootEntry.includes('from "./features/local-store/index.ts"')) {
+		findings.push("src/index.ts must compose the local-store public entry");
+	}
 	if (!rootEntry.includes('from "./features/managed-sku/index.ts"')) {
 		findings.push("src/index.ts must compose the managed-SKU public entry");
 	}

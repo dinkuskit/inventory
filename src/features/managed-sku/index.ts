@@ -1,6 +1,9 @@
 export {
 	InvalidManagedSkuCommandError,
 	MANAGED_SKU_UNIT,
+	MANAGED_SKU_UNITS,
+	managedSkuUnit,
+	convertInboundPackQuantity,
 	REGISTER_MANAGED_SKU_TYPE,
 	digestRegisterManagedSkuCommand,
 	normalizeRegisterManagedSkuCommand,
@@ -8,6 +11,7 @@ export {
 export type {
 	InventorySkuIdentity,
 	ManagedSkuRecord,
+	ManagedSkuUnit,
 	RegisterManagedSkuCommandV1,
 	RegisterManagedSkuRejectionCode,
 	RegisterManagedSkuResult,

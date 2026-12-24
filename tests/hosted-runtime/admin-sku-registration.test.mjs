@@ -22,7 +22,7 @@ function versionedKv() {
   async compareAndSet(key, expected, value) {
    if ((rows.get(key)?.revision ?? null) !== expected) return { applied: false };
    rows.set(key, { value: structuredClone(value), revision: String(++revision) });
-   return { applied: true };
+   return { applied: true, revision: String(revision) };
   },
   async compareAndDelete(key, expected) {
    if (rows.get(key)?.revision !== expected) return { applied: false };
@@ -57,7 +57,7 @@ async function fixture(label) {
   } },
  });
  const list = async () => (await (await handle(new Request(`${service}/v1/skus`))).json()).skus;
- return { admin, kv, list, registrationStatuses };
+ return { admin, kv, list, registrationStatuses, location_id: operation.locationId };
 }
 
 const banner = page => page.blocks.find(block => block.type === "banner");
@@ -65,6 +65,28 @@ const form = page => page.blocks.find(block => block.type === "form" && block.bl
 const hasAction = (page, id) => page.blocks.some(b => b.type === "actions" && b.elements.some(e => e.action_id === id));
 
 describe("Inventory Admin SKU registration with the hosted ledger", () => {
+ it("uses the selected stock unit through the plugin and pool", async () => {
+  const { admin, kv, list, location_id } = await fixture("measured");
+  const corrected = await admin(submit({ sku, unit: "ml" }));
+  expect(form(corrected).fields.find(f => f.action_id === "unit").initial_value).toBe("ml");
+  const saved = await admin(submit({ sku, display_name: displayName, unit: "ml" }));
+  expect(banner(saved).title).toBe("SKU registered");
+  const [item] = await list();
+  expect(item.unit).toBe("ml");
+  await admin(click("clear_registration_result", (await kv.get(intentKey)).commandId));
+  const values = { location_id, sku_id: item.inventorySkuId, unit: "kg" };
+  await admin({ type: "form_submit", action_id: "preview_opening_balance", values: { ...values, quantity_value: "12.50" } });
+  const opening = await kv.get("state:opening-balance-intent");
+  expect(opening.command.payload.quantity).toEqual({ value: "12.5", unit: "ml" });
+  expect(banner(await admin(click("confirm_opening_balance", opening.command.commandId))).title).toBe("Initial stock committed");
+  await admin(click("clear_opening_balance_result", opening.command.commandId));
+  await admin({ type: "form_submit", action_id: "preview_adjustment", values: { ...values, delta_value: "0.25", note: "Received" } });
+  const adjustment = await kv.get("state:stock-adjustment-intent");
+  expect(adjustment.command.payload.delta).toEqual({ value: "0.25", unit: "ml" });
+  expect(banner(await admin(click("confirm_adjustment", adjustment.command.commandId))).title).toBe("Stock adjustment committed");
+  const page = await admin(click("clear_adjustment_result", adjustment.command.commandId));
+  expect(JSON.stringify(page)).toContain("12.75 ml");
+ });
  it.each([
   ["untouched", { sku }, "Display name"],
   ["whitespace", { sku, display_name: " \t " }, "Display name"],

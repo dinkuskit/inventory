@@ -82,6 +82,10 @@ function createTestCtx({ fetchHandler, kv, settings }) {
 	};
 }
 
+function sampleSkus(unit = "each") {
+	return { skus: [{ inventorySkuId: "sku_mug", sku: "MUG", displayName: "Workshop mug", unit }] };
+}
+
 function sampleLocations() {
 	return {
 		locations: [
@@ -854,6 +858,7 @@ test("9. Binds a real preview to adminA, isolates adminB, and preserves exact pe
 		if (url.pathname === "/v1/status") return Response.json({ status: "ready", operation: { operationId: "op_1", poolId: "pool_1", locationName: "Warehouse One", locationId: "loc_wh_2", status: "ready", failureCode: null } });
 		if (url.pathname === "/v1/locations") return Response.json(sampleLocations());
 		if (url.pathname === "/v1/stock") return Response.json(sampleStockBalance());
+		if (url.pathname === "/v1/skus") return Response.json(sampleSkus());
 		if (url.pathname === "/v1/stock/adjust/preview") return Response.json(preview);
 		if (url.pathname === "/v1/stock/adjust/confirm") {
 			confirmCalls++;
@@ -974,6 +979,7 @@ test("11. A second trusted admin cannot reach final mutation for another admin's
 		if (path === "/v1/locations") return Response.json(sampleLocations());
 		if (path === "/v1/status") return Response.json(readyOperation());
 		if (path === "/v1/stock/adjust/preview") return Response.json(sampleCanonicalPreview());
+		if (path === "/v1/skus") return Response.json(sampleSkus());
 		if (path === "/v1/stock/adjust/confirm") {
 			finalCalls++;
 			const body = await req.json();
@@ -999,6 +1005,7 @@ test("12. A late preview response cannot replace a different administrator's win
 	const ctx = createTestCtx({ fetchHandler: async req => {
 		const path = new URL(req.url).pathname;
 		if (path === "/v1/locations") return Response.json(sampleLocations());
+		if (path === "/v1/skus") return Response.json(sampleSkus());
 		if (path === "/v1/stock/adjust/preview") {
 			if (++previews === 1) { signalFirst(); await gate; }
 			return Response.json(sampleCanonicalPreview());
@@ -1045,7 +1052,7 @@ test("14. Only the originating administrator recovers an expired unsubmitted pre
 	const ctx = createTestCtx({ fetchHandler: async req => {
 		const path = new URL(req.url).pathname;
 		if (path === "/v1/locations") return Response.json(sampleLocations());
-		if (path === "/v1/skus") return Response.json({ skus: [{ inventorySkuId: "sku_1", sku: "SKU-1", displayName: "SKU 1", unit: "each" }] });
+		if (path === "/v1/skus") return Response.json(sampleSkus());
 		if (path === "/v1/status") return Response.json(readyOperation());
 		if (path === "/v1/stock/adjust/preview") return Response.json(sampleCanonicalPreview());
 		throw new Error("Unexpected mutation");

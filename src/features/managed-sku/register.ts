@@ -5,7 +5,6 @@ import {
 } from "../../domain/opening-balance.ts";
 import type { InventoryStore } from "../../storage/inventory-store.ts";
 import {
-	MANAGED_SKU_UNIT,
 	digestRegisterManagedSkuCommand,
 	normalizeRegisterManagedSkuCommand,
 	type InventorySkuIdentity,
@@ -103,12 +102,20 @@ export function createRegisterManagedSku(
 
 				const existingSku = transaction.getManagedSkuBySku(command.payload.sku);
 				if (existingSku !== null) {
-					const result: RegisterManagedSkuResult = {
-						schema: COMMAND_RESULT_SCHEMA,
-						outcome: "existing",
-						commandId: command.commandId,
-						inventorySku: identityFrom(existingSku),
-					};
+					const result: RegisterManagedSkuResult = existingSku.unit === command.payload.unit
+						? {
+							schema: COMMAND_RESULT_SCHEMA,
+							outcome: "existing",
+							commandId: command.commandId,
+							inventorySku: identityFrom(existingSku),
+						}
+						: {
+							schema: COMMAND_RESULT_SCHEMA,
+							outcome: "rejected",
+							commandId: command.commandId,
+							code: "sku_unit_mismatch",
+							message: `This SKU is registered in ${existingSku.unit}; its unit cannot change.`,
+						};
 					transaction.storeCommandResult({
 						commandId: command.commandId,
 						commandDigest,
@@ -125,7 +132,7 @@ export function createRegisterManagedSku(
 					),
 					sku: command.payload.sku,
 					displayName: command.payload.displayNameIfNew,
-					unit: MANAGED_SKU_UNIT,
+					unit: command.payload.unit,
 					version: "1",
 					registeredAt,
 					registeredBy: principal,

@@ -125,6 +125,31 @@ with the trusted signed-in actor. Exact retries recover the original durable
 result, changed contents conflict, stale previews reject, and corrections are
 new linked receipts rather than edits.
 
+### Local single-store beta (#102)
+
+Inside the pool Durable Object, pass its `createCloudflareSqliteInventoryStore`
+instance to `createLocalSingleStoreInventory({ store, siteId, poolId })`. Take
+both IDs from trusted configuration. This in-process adapter makes no network
+requests; it does not replace authentication or provision a Worker. Use the
+existing kernel command, preview/confirmation, and read shapes. Construct
+`checkoutInventoryPort({ binding, principal })` with a trusted provider and
+fulfillment location. Its `reserve` and `release` take whole baskets; `pack`,
+`packAll`, `packSome`, `unpack`, `deliver` and `undoDeliver` take ticket commands.
+
+Registration fixes one unit per SKU: `each`, `g`, `kg`, `oz`, `lb`, `ml`,
+`fl_oz` or `l`. A checkout line can specify `quantity: "0.25", unit: "kg"`;
+legacy integer lines without a unit still mean `each`. For receiving, pass
+`purchaseQuantity`, `purchaseUnit`, `stockUnitsPerPurchaseUnit` and `stockUnit`
+to `convertInboundPackQuantity`. Use the resulting exact quantity as the
+adjustment delta, never as a conversion rule inside the ledger.
+
+Record returns by explicit adjustment at a separate, non-fulfillment location
+with a reason and optional `{ kind: "lot", id }` reference. A refund does not
+mutate stock. All-location totals include quarantine; checkout never uses
+those totals. See `tests/cloudflare/local-store.test.mjs` for the full flow.
+
+### Transfers and fulfillment
+
 The stock-transfer kernel implements durable Created drafts, dispatch,
 In-transit reopen, and whole-transfer receipt. A draft
 has one permanent opaque transfer ID, an editable pool-unique `ST-...`
