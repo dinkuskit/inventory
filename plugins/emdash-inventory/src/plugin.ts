@@ -389,7 +389,8 @@ function skuPicker(skus: ManagedSku[], selected: ManagedSku, locations: SelectOp
 	const found = search
 		? `${matches.length || "No"} ${matches.length === 1 ? "SKU matches" : "SKUs match"} "${search}".`
 		: `${skus.length} SKUs registered.`;
-	const capped = matches.length > SKU_OPTION_LIMIT ? ` The list shows ${SKU_OPTION_LIMIT}. Search by name or code to narrow it.` : "";
+	const shownMatches = Math.min(matches.length, SKU_OPTION_LIMIT - (kept ? 1 : 0));
+	const capped = matches.length > shownMatches ? ` The list shows ${shownMatches}. Search by name or code to narrow it.` : "";
 	const current = kept ? ` ${skuOption(selected).label} stays listed because it is the chosen SKU.` : "";
 	if (search || capped) blocks.push(context(found + capped + current));
 	return blocks;

@@ -244,3 +244,18 @@ test("100 longest names in a multi-byte script and an oversized search stay with
 	assertRenderable(response);
 	assert.equal(field(formFor(response, "select_stock"), "sku_search").initial_value.length, 200);
 });
+
+test("warns when keeping a non-matching chosen SKU hides the 100th search match", async () => {
+	const skus = [
+		...makeSkus(100).map((sku, index) => ({ ...sku, sku: `ALPHA-${pad(index)}`, displayName: `Alpha ${pad(index)}` })),
+		{ ...makeSkus(1)[0], inventorySkuId: "sku_other", sku: "OTHER-9999", displayName: "Other item" },
+	];
+	const { view } = harness({ skus });
+	const response = await view("sku_other", "alpha");
+	assertRenderable(response);
+	assert.equal(listedIds(response).length, 100);
+	assert.equal(listedIds(response)[0], "sku_other");
+	assert.equal(listedIds(response).includes("sku_0099"), false);
+	assert.equal(picker(response).initial_value, "sku_other");
+	assert.match(contexts(response), /100 SKUs match "alpha"\. The list shows 99\. Search by name or code to narrow it\./);
+});
