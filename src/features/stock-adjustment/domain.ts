@@ -28,7 +28,7 @@ export type PreviewStockAdjustmentInputV1 = Readonly<{
 	}>;
 	payload: Readonly<{
 		skuId: string;
-		delta: ExactQuantity;
+		delta: ExactQuantity<string>;
 	}>;
 	reason: StockAdjustmentReason;
 	references: readonly ExternalReference[];

@@ -191,7 +191,7 @@ export function createAccountConnections(dependencies: {
 				selected = { operationId, poolId: `pool_${operationId}`, commandId: `onboarding_${operationId}`, originSiteId: principal.siteId, locationName: input.locationName, locationId: null, status: "pending", failureCode: null };
 				tx.putOperation(selected);
 			}
-			// Persist the pool identity and frozen location command before any network hop.
+			// Persist the pool identity and frozen location command before the first network hop.
 			tx.putRequest(requestKey, intent);
 			tx.putSite(principal.siteId, { operationId: selected.operationId, intent: existing?.intent ?? intent });
 			return selected;

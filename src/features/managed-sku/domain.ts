@@ -2,12 +2,37 @@ import {
 	COMMAND_RESULT_SCHEMA,
 	COMMAND_SCHEMA,
 	digestCanonicalValue,
+	normalizeNonNegativeDecimal,
 	type CommandPrincipal,
 	type ExternalReference,
 } from "../../domain/opening-balance.ts";
+import { multiplyExactDecimal } from "../../domain/exact-decimal.ts";
 
 export const REGISTER_MANAGED_SKU_TYPE = "sku.register" as const;
 export const MANAGED_SKU_UNIT = "each" as const;
+export const MANAGED_SKU_UNITS = ["each", "g", "kg", "oz", "lb", "ml", "fl_oz", "l"] as const;
+Object.freeze(MANAGED_SKU_UNITS);
+export type ManagedSkuUnit = (typeof MANAGED_SKU_UNITS)[number];
+
+export function managedSkuUnit(value: unknown): ManagedSkuUnit {
+	const unit = MANAGED_SKU_UNITS.find((candidate) => candidate === value);
+	if (!unit) invalid("Unsupported managed SKU unit.");
+	return unit;
+}
+
+/** Receiving preview only. The supplier's explicit pack size is never a ledger rule. */
+export function convertInboundPackQuantity(input: Readonly<{
+	purchaseQuantity: string;
+	purchaseUnit: string;
+	stockUnitsPerPurchaseUnit: string;
+	stockUnit: ManagedSkuUnit;
+}>) {
+	nonEmptyString(input.purchaseUnit, "purchaseUnit");
+	const count = normalizeNonNegativeDecimal(input.purchaseQuantity, "purchaseQuantity");
+	const size = normalizeNonNegativeDecimal(input.stockUnitsPerPurchaseUnit, "stockUnitsPerPurchaseUnit");
+	if (count === "0" || size === "0") invalid("Inbound quantities and pack sizes must be positive.");
+	return { value: multiplyExactDecimal(count, size), unit: managedSkuUnit(input.stockUnit) };
+}
 
 export type InventorySkuIdentity = Readonly<{
 	inventorySkuId: string;
@@ -20,7 +45,7 @@ export type ManagedSkuRecord = Readonly<{
 	inventorySkuId: string;
 	sku: string;
 	displayName: string;
-	unit: typeof MANAGED_SKU_UNIT;
+	unit: ManagedSkuUnit;
 	version: "1";
 	registeredAt: string;
 	registeredBy: CommandPrincipal;
@@ -34,12 +59,12 @@ export type RegisterManagedSkuCommandV1 = Readonly<{
 	payload: Readonly<{
 		sku: string;
 		displayNameIfNew: string;
-		unit: typeof MANAGED_SKU_UNIT;
+		unit: ManagedSkuUnit;
 	}>;
 	references: readonly ExternalReference[];
 }>;
 
-export type RegisterManagedSkuRejectionCode = "command_id_conflict";
+export type RegisterManagedSkuRejectionCode = "command_id_conflict" | "sku_unit_mismatch";
 
 export type RegisterManagedSkuResult =
 	| Readonly<{
@@ -133,9 +158,6 @@ export function normalizeRegisterManagedSkuCommand(
 	exactKeys(context, "context", ["siteId", "poolId"]);
 	const payload = record(command.payload, "payload");
 	exactKeys(payload, "payload", ["sku", "displayNameIfNew", "unit"]);
-	if (payload.unit !== MANAGED_SKU_UNIT) {
-		invalid(`payload.unit must be ${MANAGED_SKU_UNIT}.`);
-	}
 
 	return {
 		schema: COMMAND_SCHEMA,
@@ -151,7 +173,7 @@ export function normalizeRegisterManagedSkuCommand(
 				payload.displayNameIfNew,
 				"payload.displayNameIfNew",
 			),
-			unit: MANAGED_SKU_UNIT,
+			unit: managedSkuUnit(payload.unit),
 		},
 		references: normalizeReferences(command.references),
 	};

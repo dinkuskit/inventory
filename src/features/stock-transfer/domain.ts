@@ -1,3 +1,4 @@
+import { MANAGED_SKU_UNITS } from "../managed-sku/index.ts";
 import {
 	COMMAND_RESULT_SCHEMA,
 	COMMAND_SCHEMA,
@@ -519,8 +520,9 @@ function normalizeCreatedFields(
 		const skuId = nonEmptyString(line.skuId, `payload.lines[${index}].skuId`);
 		if (seenSkuIds.has(skuId)) invalid("A transfer cannot contain the same SKU twice.");
 		seenSkuIds.add(skuId);
-		const unit = nonEmptyString(quantity.unit, `payload.lines[${index}].quantity.unit`);
-		if (unit !== "each") invalid("Stock transfer quantities must use each.");
+		const submitted = nonEmptyString(quantity.unit, `payload.lines[${index}].quantity.unit`);
+		const unit = MANAGED_SKU_UNITS.find((candidate) => candidate === submitted);
+		if (!unit) invalid("Unsupported stock transfer unit.");
 		return {
 			skuId,
 			quantity: {

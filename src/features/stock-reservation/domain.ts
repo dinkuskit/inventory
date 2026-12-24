@@ -87,7 +87,7 @@ export type ReserveStockCommandV1 = ReservationCommandBase &
 		}>;
 		payload: Readonly<{
 			skuId: string;
-			quantity: ExactQuantity;
+			quantity: ExactQuantity<string>;
 			orderLine: ReservationOrderLine;
 		}>;
 	}>;
@@ -137,7 +137,7 @@ export type PackSomeStockCommandV1 = ReservationCommandBase &
 		}>;
 		payload: Readonly<{
 			reservationId: string;
-			quantity: ExactQuantity;
+			quantity: ExactQuantity<string>;
 		}>;
 	}>;
 

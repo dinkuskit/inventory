@@ -1,3 +1,5 @@
+import { addExactDecimal } from "../../domain/exact-decimal.ts";
+import { MANAGED_SKU_UNIT, MANAGED_SKU_UNITS, type ManagedSkuUnit } from "../managed-sku/index.ts";
 import {
 	COMMAND_RESULT_SCHEMA,
 	RECEIPT_SCHEMA,
@@ -23,7 +25,9 @@ export interface InventoryProviderBinding {
 
 export interface StockRequirement {
 	skuId: string;
-	quantity: number;
+	/** Legacy safe integers are each. Decimal strings require an explicit unit. */
+	quantity: number | string;
+	unit?: ManagedSkuUnit;
 	allowBackorders: boolean;
 }
 
@@ -58,6 +62,7 @@ export interface CheckoutInventoryPort {
 export type NormalizedStockRequirement = Readonly<{
 	skuId: string;
 	quantity: string;
+	unit?: ManagedSkuUnit;
 	allowBackorders: boolean;
 }>;
 
@@ -167,7 +172,12 @@ function nonEmptyString(value: unknown, field: string): string {
 	return normalized;
 }
 
-function positiveIntegerQuantity(value: unknown, field: string): string {
+function positiveQuantity(value: unknown, unit: unknown, field: string): string {
+	if (typeof value === "string" && unit !== undefined && /^\d+(?:\.\d+)?$/u.test(value)) {
+		const normalized = addExactDecimal(value, "0");
+		if (normalized === "0") invalid(`${field} must be positive.`);
+		return normalized;
+	}
 	if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) {
 		invalid(`${field} must be a positive safe integer.`);
 	}
@@ -232,14 +242,18 @@ export function normalizeStockRequest(input: unknown): NormalizedStockRequest {
 		exactKeys(item, `requirements[${index}]`, [
 			"skuId",
 			"quantity",
+			"unit",
 			"allowBackorders",
 		]);
 		if (typeof item.allowBackorders !== "boolean") {
 			invalid(`requirements[${index}].allowBackorders must be a boolean.`);
 		}
 		const skuId = nonEmptyString(item.skuId, `requirements[${index}].skuId`);
-		const quantity = positiveIntegerQuantity(
+		const unit = item.unit === undefined ? MANAGED_SKU_UNIT : MANAGED_SKU_UNITS.find((u) => u === item.unit);
+		if (!unit) invalid(`requirements[${index}].unit is unsupported.`);
+		const quantity = positiveQuantity(
 			item.quantity,
+			item.unit,
 			`requirements[${index}].quantity`,
 		);
 		const existing = merged.get(skuId);
@@ -247,13 +261,16 @@ export function normalizeStockRequest(input: unknown): NormalizedStockRequest {
 			merged.set(skuId, {
 				skuId,
 				quantity,
+				// Keep the original normalized shape and digest for each.
+				...(unit === MANAGED_SKU_UNIT ? {} : { unit }),
 				allowBackorders: item.allowBackorders,
 			});
 			continue;
 		}
+		if ((existing.unit ?? MANAGED_SKU_UNIT) !== unit) invalid("Cannot merge different units for one SKU.");
 		merged.set(skuId, {
-			skuId,
-			quantity: String(BigInt(existing.quantity) + BigInt(quantity)),
+			...existing,
+			quantity: addExactDecimal(existing.quantity, quantity),
 			allowBackorders: existing.allowBackorders || item.allowBackorders,
 		});
 	}

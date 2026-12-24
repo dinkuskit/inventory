@@ -105,6 +105,12 @@ function combineExactDecimals(
 	);
 }
 
+export function multiplyExactDecimal(left: string, right: string): string {
+	const a = parseDecimal(left);
+	const b = parseDecimal(right);
+	return formatDecimal(a.coefficient * b.coefficient, a.scale + b.scale);
+}
+
 export function addExactDecimal(left: string, right: string): string {
 	return combineExactDecimals(left, right, 1);
 }

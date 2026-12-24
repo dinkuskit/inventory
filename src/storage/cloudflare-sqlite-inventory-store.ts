@@ -10,7 +10,7 @@ import type {
 	LocationRecord,
 } from "../domain/location-registry.ts";
 import type { InventoryStockReceiptV2 } from "../domain/inventory-read.ts";
-import type { ManagedSkuRecord } from "../features/managed-sku/index.ts";
+import { managedSkuUnit, type ManagedSkuRecord } from "../features/managed-sku/index.ts";
 import type {
 	ReadStockTransferInput,
 	StockTransferRecord,
@@ -57,7 +57,7 @@ function balanceFrom(row: SqlRow | undefined): BalanceRecord | null {
 	if (row === undefined) {
 		return null;
 	}
-	const unit = String(row.unit);
+	const unit = managedSkuUnit(row.unit);
 	return {
 		poolId: String(row.pool_id),
 		locationId: String(row.location_id),
@@ -171,7 +171,7 @@ function managedSkuFrom(row: SqlRow | undefined): ManagedSkuRecord | null {
 		inventorySkuId: String(row.inventory_sku_id),
 		sku: String(row.sku),
 		displayName: String(row.display_name),
-		unit: "each",
+		unit: managedSkuUnit(row.unit),
 		version: "1",
 		registeredAt: String(row.registered_at),
 		registeredBy: normalizeCommandPrincipal(json(row.registered_by_json)),
@@ -185,40 +185,14 @@ function activeLocationBalanceSnapshotFrom(
 	if (location === null) {
 		throw new Error("An active location snapshot row is required.");
 	}
-	const balance =
-		row.balance_sku_id === null
-			? null
-			: {
-					poolId: String(row.pool_id),
-					locationId: String(row.location_id),
-					skuId: String(row.balance_sku_id),
-					onHand: {
-						value: String(row.balance_on_hand_value),
-						unit: String(row.balance_unit),
-					},
-					reserved: {
-						value: String(row.balance_reserved_value),
-						unit: String(row.balance_unit),
-					},
-					outgoingTransferCommitted: {
-						value: String(row.balance_outgoing_transfer_committed_value),
-						unit: String(row.balance_unit),
-					},
-					available: {
-						value: String(row.balance_available_value),
-						unit: String(row.balance_unit),
-					},
-					expected: {
-						value: String(row.balance_expected_value),
-						unit: String(row.balance_unit),
-					},
-					inTransit: {
-						value: String(row.balance_in_transit_value),
-						unit: String(row.balance_unit),
-					},
-					version: String(row.balance_version),
-					hasStockHistory: Number(row.balance_has_stock_history) === 1,
-				};
+	const balance = row.balance_sku_id === null ? null : balanceFrom({
+		pool_id: row.pool_id, location_id: row.location_id, sku_id: row.balance_sku_id,
+		on_hand_value: row.balance_on_hand_value, reserved_value: row.balance_reserved_value,
+		outgoing_transfer_committed_value: row.balance_outgoing_transfer_committed_value,
+		available_value: row.balance_available_value, expected_value: row.balance_expected_value,
+		in_transit_value: row.balance_in_transit_value, unit: row.balance_unit,
+		version: row.balance_version, has_stock_history: row.balance_has_stock_history,
+	});
 	return { location, balance };
 }
 
@@ -447,26 +421,17 @@ class CloudflareSqliteInventoryTransaction implements InventoryTransaction {
 				locationId,
 			)
 			.toArray()
-			.map((row) => ({
-				skuId: String(row.sku_id),
-				onHand: { value: String(row.on_hand_value), unit: String(row.unit) },
-				reserved: {
-					value: String(row.reserved_value),
-					unit: String(row.unit),
-				},
-				outgoingTransferCommitted: {
-					value: String(row.outgoing_transfer_committed_value),
-					unit: String(row.unit),
-				},
-				expected: {
-					value: String(row.expected_value),
-					unit: String(row.unit),
-				},
-				inTransit: {
-					value: String(row.in_transit_value),
-					unit: String(row.unit),
-				},
-			}));
+			.map((row) => {
+				const unit = managedSkuUnit(row.unit);
+				return {
+					skuId: String(row.sku_id),
+					onHand: { value: String(row.on_hand_value), unit },
+					reserved: { value: String(row.reserved_value), unit },
+					outgoingTransferCommitted: { value: String(row.outgoing_transfer_committed_value), unit },
+					expected: { value: String(row.expected_value), unit },
+					inTransit: { value: String(row.in_transit_value), unit },
+				};
+			});
 	}
 
 	getOpeningBalanceConfirmation(

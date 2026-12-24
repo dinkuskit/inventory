@@ -1,3 +1,4 @@
+import type { ManagedSkuUnit } from "../features/managed-sku/index.ts";
 import type {
 	BalanceRecord,
 	ExactQuantity,
@@ -36,7 +37,7 @@ export type OpeningBalanceEligibilityReadResult = Readonly<{
 	schema: typeof OPENING_BALANCE_ELIGIBILITY_READ_RESULT_SCHEMA;
 	key: SkuLocationKey;
 	eligibility: "eligible" | "history_exists";
-	sku: Readonly<{ inventorySkuId: string; sku: string; unit: string }>;
+	sku: Readonly<{ inventorySkuId: string; sku: string; unit: ManagedSkuUnit }>;
 	location: Readonly<{ locationId: string; status: "active" }>;
 	balance: BalanceRecord | null;
 	hasStockHistory: boolean;

@@ -217,7 +217,8 @@ export function createReadStockTransfer(
 		}
 		const lineStock = await Promise.all(
 			transfer.lines.map(async (line) => {
-				const [origin, destination] = await Promise.all([
+				const [sku, origin, destination] = await Promise.all([
+					dependencies.store.readManagedSku({ poolId: query.poolId, skuId: line.skuId }),
 					dependencies.store.readBalance({
 						poolId: query.poolId,
 						locationId: transfer.originLocationId,
@@ -229,6 +230,7 @@ export function createReadStockTransfer(
 						skuId: line.skuId,
 					}),
 				]);
+				if (sku?.unit !== line.quantity.unit) throw new Error("Stored transfer and SKU units disagree.");
 				if (origin !== null) {
 					assertBalanceConservationInvariant(origin);
 					if (origin.onHand.unit !== line.quantity.unit) {

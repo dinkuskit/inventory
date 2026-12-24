@@ -217,7 +217,8 @@ export function executeSetOpeningBalanceInTransaction(
 		return result;
 	}
 
-	const zero = { value: "0", unit: command.payload.quantity.unit };
+	const counted = { value: command.payload.quantity.value, unit: managedSku.unit };
+	const zero = { value: "0", unit: managedSku.unit };
 	const reserved = existingBalance?.reserved ?? zero;
 	const outgoingTransferCommitted =
 		existingBalance?.outgoingTransferCommitted ?? zero;
@@ -249,10 +250,10 @@ export function executeSetOpeningBalanceInTransaction(
 	const version = incrementVersion(observedVersion);
 	const balance: BalanceRecord = {
 		...key,
-		onHand: command.payload.quantity,
+		onHand: counted,
 		reserved,
 		outgoingTransferCommitted,
-		available: { value: available, unit: command.payload.quantity.unit },
+		available: { value: available, unit: managedSku.unit },
 		expected,
 		inTransit,
 		version,
@@ -277,10 +278,10 @@ export function executeSetOpeningBalanceInTransaction(
 			{
 				skuId: command.payload.skuId,
 				locationId: command.context.locationId,
-				onHandDelta: command.payload.quantity,
+				onHandDelta: counted,
 				reservedDelta: zero,
 				balanceAfter: {
-					onHand: command.payload.quantity,
+					onHand: counted,
 					reserved,
 					outgoingTransferCommitted,
 					available: balance.available,

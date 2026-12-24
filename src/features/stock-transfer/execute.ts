@@ -61,7 +61,7 @@ type TransferStateQuantity = Readonly<{
 	poolId: string;
 	locationId: string;
 	skuId: string;
-	unit: string;
+	unit: ExactQuantity["unit"];
 	onHand: string;
 	outgoing: string;
 	expected: string;
@@ -183,7 +183,7 @@ function stateQuantitiesFor(
 	return values;
 }
 
-function zeroQuantity(unit: string): ExactQuantity {
+function zeroQuantity(unit: ExactQuantity["unit"]): ExactQuantity {
 	return { value: "0", unit };
 }
 

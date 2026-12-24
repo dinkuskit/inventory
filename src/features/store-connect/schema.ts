@@ -58,19 +58,19 @@ const K_OBJ = 10;
 const K_DUNION = 11;
 const K_UNION = 12;
 
-type Shape = Record<string, Schema<any>>;
+type Shape = Record<string, Schema<unknown>>;
 
 interface BaseDef {
 	k: number;
 	c?: readonly Check[];
-	v?: any;
-	i?: Schema<any>;
-	d?: any;
+	v?: unknown;
+	i?: Schema<unknown>;
+	d?: unknown;
 	s?: Shape;
 	st?: boolean;
-	ca?: Schema<any>;
+	ca?: Schema<unknown>;
 	disc?: string;
-	options?: readonly Schema<any>[];
+	options?: readonly Schema<unknown>[];
 }
 
 const ERR = "Invalid input";
@@ -88,7 +88,7 @@ function push(
 	issues.push(extra ? { ...extra, code, path, message: ERR } : { code, path, message: ERR });
 }
 
-function discriminatorValues(options: readonly Schema<any>[], disc: string): unknown[] {
+function discriminatorValues(options: readonly Schema<unknown>[], disc: string): unknown[] {
 	const out: unknown[] = [];
 	for (let i = 0; i < options.length; i++) {
 		const fieldDef = options[i].def.s?.[disc]?.def;
@@ -382,7 +382,7 @@ export interface ObjectSchema<S extends Shape, T = InferShape<S>> extends Schema
 	readonly shape: S;
 }
 
-export interface UnionSchema<O extends readonly Schema<any>[]> extends Schema<O[number]["_type"]> {
+export interface UnionSchema<O extends readonly Schema<unknown>[]> extends Schema<O[number]["_type"]> {
 	readonly def: BaseDef & { readonly options: O };
 }
 
@@ -396,12 +396,12 @@ type InferShape<S extends Shape> = Prettify<
 	{ [K in OptionalKeys<S>]?: S[K]["_type"] }
 >;
 
-export type infer<T extends Schema<any>> = T["_type"];
+export type infer<T extends Schema<unknown>> = T["_type"];
 
 let sStr: Schema<string> | undefined;
 let sNum: Schema<number> | undefined;
 let sBool: Schema<boolean> | undefined;
-let sAny: Schema<any> | undefined;
+let sAny: Schema<unknown> | undefined;
 let sUrl: (Schema<string> & Check) | undefined;
 let sDate: Schema<string> | undefined;
 let cTrim: Check | undefined;
@@ -426,8 +426,7 @@ export function length(n: number): Check { return [9, n]; }
 export function string(): Schema<string> { return (sStr ??= new Schema<string>({ k: K_STR })); }
 export function number(): Schema<number> { return (sNum ??= new Schema<number>({ k: K_NUM })); }
 export function boolean(): Schema<boolean> { return (sBool ??= new Schema<boolean>({ k: K_BOOL })); }
-export function unknown(): Schema<unknown> { return (sAny ??= new Schema<any>({ k: K_ANY })); }
-export function any(): Schema<any> { return (sAny ??= new Schema<any>({ k: K_ANY })); }
+export function unknown(): Schema<unknown> { return (sAny ??= new Schema<unknown>({ k: K_ANY })); }
 export function literal<const V extends string | number | boolean>(v: V): Schema<V> { return new Schema<V>({ k: K_LIT, v }); }
 export function _enum<const V extends readonly [string, ...string[]]>(v: V): Schema<V[number]> { return new Schema<V[number]>({ k: K_ENUM, v }); }
 export { _enum as enum };
@@ -438,14 +437,14 @@ export function array<T>(i: Schema<T>): Schema<T[]> { return new Schema<T[]>({ k
 export function object<S extends Shape>(s: S): ObjectSchema<S> { return new Schema({ k: K_OBJ, s, st: false }) as ObjectSchema<S>; }
 export function strictObject<S extends Shape>(s: S): ObjectSchema<S> { return new Schema({ k: K_OBJ, s, st: true }) as ObjectSchema<S>; }
 export function extend<S extends Shape, E extends Shape>(
-	base: ObjectSchema<S, any>,
+	base: ObjectSchema<S, unknown>,
 	extra: E,
 ): ObjectSchema<Omit<S, keyof E> & E> {
 	const d = base.def;
 	return new Schema({ k: K_OBJ, s: { ...d.s, ...extra }, st: Boolean(d.st), ca: d.ca }) as ObjectSchema<Omit<S, keyof E> & E>;
 }
 export function omit<S extends Shape, M extends Partial<Record<keyof S, true>>>(
-	base: ObjectSchema<S, any>,
+	base: ObjectSchema<S, unknown>,
 	mask: M,
 ): ObjectSchema<Omit<S, keyof M>> {
 	const d = base.def;
@@ -456,22 +455,22 @@ export function omit<S extends Shape, M extends Partial<Record<keyof S, true>>>(
 	return new Schema({ k: K_OBJ, s: next, st: Boolean(d.st), ca: d.ca }) as ObjectSchema<Omit<S, keyof M>>;
 }
 export function catchall<S extends Shape, C>(
-	base: ObjectSchema<S, any>,
+	base: ObjectSchema<S, unknown>,
 	ca: Schema<C>,
 ): ObjectSchema<S, InferShape<S> & Record<string, C>> {
 	return new Schema({ k: K_OBJ, s: base.shape, st: false, ca }) as ObjectSchema<S, InferShape<S> & Record<string, C>>;
 }
-export function discriminatedUnion<const O extends readonly [ObjectSchema<any, any>, ...ObjectSchema<any, any>[]]>(
+export function discriminatedUnion<const O extends readonly [ObjectSchema<Shape, unknown>, ...ObjectSchema<Shape, unknown>[]]>(
 	disc: string,
 	options: O,
 ): UnionSchema<O> {
 	return new Schema({ k: K_DUNION, disc, options }) as UnionSchema<O>;
 }
-export function union<const O extends readonly [Schema<any>, ...Schema<any>[]]>(
+export function union<const O extends readonly [Schema<unknown>, ...Schema<unknown>[]]>(
 	options: O,
 ): UnionSchema<O> {
 	return new Schema({ k: K_UNION, options }) as UnionSchema<O>;
 }
-export function lazy<S extends Schema<any>>(fn: () => S): S {
+export function lazy<S extends Schema<unknown>>(fn: () => S): S {
 	return new Schema(null, fn) as S;
 }

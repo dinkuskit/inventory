@@ -15,3 +15,7 @@
 {"action": "decision_locked", "at": "2026-10-10T01:50:20+00:00", "data": {"decision_id": "inventory-cli-token-endpoint-001"}, "event_id": "85fd106a-aa21-4643-916f-93452c423dd3"}
 {"action": "decision_implemented", "at": "2026-10-10T01:50:20+00:00", "data": {"decision_id": "inventory-cli-token-endpoint-001"}, "event_id": "4f4fe952-cda0-47f5-9cb7-e726d9bb5fb4"}
 {"action": "decision_verified", "at": "2026-10-10T01:53:41+00:00", "data": {"decision_id": "inventory-cli-token-endpoint-001"}, "event_id": "a3b44b21-b8fb-4e47-a72a-5ada8658016e"}
+{"action": "focus_started", "at": "2026-12-24T03:48:48+00:00", "data": {"cadence": "sequential", "domain": "local-single-store-beta-and-uom"}, "event_id": "6e61e36f-1a84-42d4-a23d-6cf4ebc5ba27"}
+{"action": "shared_understanding_confirmed", "at": "2026-12-24T03:48:48+00:00", "data": {"summary": "Maintainer approved dinkuskit/inventory#102 Beta Slice 1 (local single-store Pool DO adapter, multi-unit UoM each/g/kg/oz/lb/ml/fl_oz/l with optional inbound packConversion preview, return quarantine + structured lot reference) aligned with CHARTER.md."}, "event_id": "7670fd20-d10c-4853-af98-dadef5839322"}
+{"action": "decision_proposed", "at": "2026-12-24T03:48:48+00:00", "data": {"decision_id": "local-single-store-uom-beta-001"}, "event_id": "5808394d-7644-4e65-a1c3-67c1cc5a7054"}
+{"action": "decision_locked", "at": "2026-12-24T03:48:48+00:00", "data": {"decision_id": "local-single-store-uom-beta-001"}, "event_id": "12b1bcd3-892b-4a74-808d-4d5dba44fa23"}

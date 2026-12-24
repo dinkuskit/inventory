@@ -201,7 +201,6 @@ export function createPreviewOpeningBalance(
 				versionedActionDigest(action, observedVersion),
 				digestCommandPrincipal(principal),
 			]);
-		const zero = { value: "0", unit: action.payload.quantity.unit };
 
 		return dependencies.store.runTransaction(
 			action.context.poolId,
@@ -227,6 +226,8 @@ export function createPreviewOpeningBalance(
 				if ((balance?.version ?? "0") !== observedVersion) {
 					throw new OpeningBalancePreviewError("stale_version");
 				}
+				const zero = { value: "0", unit: managedSku.unit };
+				const counted = { value: action.payload.quantity.value, unit: managedSku.unit };
 				const quantities = balance === null
 					? {
 							onHand: zero,
@@ -274,7 +275,7 @@ export function createPreviewOpeningBalance(
 					effect: {
 						skuId: action.payload.skuId,
 						locationId: action.context.locationId,
-						onHandDelta: action.payload.quantity,
+						onHandDelta: counted,
 						reservedDelta: zero,
 						balanceBefore: {
 							onHand: quantities.onHand,
@@ -287,13 +288,13 @@ export function createPreviewOpeningBalance(
 							version: observedVersion,
 						},
 						balanceAfter: {
-							onHand: action.payload.quantity,
+							onHand: counted,
 							reserved: quantities.reserved,
 							outgoingTransferCommitted:
 								quantities.outgoingTransferCommitted,
 							available: {
 								value: availableAfter,
-								unit: action.payload.quantity.unit,
+								unit: managedSku.unit,
 							},
 							expected: quantities.expected,
 							inTransit: quantities.inTransit,
