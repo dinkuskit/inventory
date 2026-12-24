@@ -146,7 +146,9 @@ adjustment delta, never as a conversion rule inside the ledger.
 Record returns by explicit adjustment at a separate, non-fulfillment location
 with a reason and optional `{ kind: "lot", id }` reference. A refund does not
 mutate stock. All-location totals include quarantine; checkout never uses
-those totals. See `tests/cloudflare/local-store.test.mjs` for the full flow.
+those totals. See `tests/cloudflare/local-store.test.mjs` for the full flow, and
+the [local pool guide](docs/implementation/local-pool-units.md) for units, pack
+conversion examples and local verification commands.
 
 ### Transfers and fulfillment
 
