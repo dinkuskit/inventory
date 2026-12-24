@@ -14,11 +14,11 @@ test("real stock-reservation proof stays local and reopens durable state", async
 	const [packageJson, tsconfig, config, probe, sqliteProof, assertion, runner] =
 		await Promise.all([
 			json("../../package.json"),
-			json("../../tsconfig.cloudflare.json"),
-			json("../../wrangler.stock-reservation-proof.jsonc"),
-			text("../../tools/stock-reservation-local-proof.ts"),
-			text("../../tools/stock-reservation-local-sqlite-proof.mjs"),
-			text("../../tools/assert-stock-reservation-real-proof.mjs"),
+			json("../../service/tsconfig.json"),
+			json("../../service/wrangler.stock-reservation-proof.jsonc"),
+			text("../../service/tools/stock-reservation-local-proof.ts"),
+			text("../../service/tools/stock-reservation-local-sqlite-proof.mjs"),
+			text("../../service/tools/assert-stock-reservation-real-proof.mjs"),
 			text("../../bin/prove-stock-reservation-real"),
 		]);
 

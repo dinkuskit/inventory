@@ -5,7 +5,7 @@ description: Run Inventory's canonical repository verification gate before revie
 
 # Inventory verification
 
-Install locked dependencies with `npm ci` using a Node version supported by
+Install locked dependencies with `npm ci`, at the root and in `service/`, using a Node version supported by
 `package.json`. Use the repository-owned verifier from the repository root:
 
 ```bash

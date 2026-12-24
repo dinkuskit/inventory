@@ -1,11 +1,11 @@
 /** Local proof only. Never a deploy target; accepts ephemeral synthetic issuer keys. */
 import { createLocalJWKSet, type JSONWebKeySet } from "jose";
-import { createAccountAuthenticator } from "../src/cloudflare/account-auth.ts";
-import { createHostedInventoryHandler, type HostedInventoryEnv, InventoryAccount, InventoryPool } from "../src/cloudflare/hosted-worker.ts";
-import { createCloudflareSqliteInventoryStore } from "../src/storage/cloudflare-sqlite-inventory-store.ts";
-import { createRegisterManagedSku } from "../src/features/managed-sku/index.ts";
-import { createSetOpeningBalance, type SetOpeningBalanceExecution } from "../src/application/set-opening-balance.ts";
-import type { OpeningBalanceResult, SetOpeningBalanceCommandV1 } from "../src/domain/opening-balance.ts";
+import { createAccountAuthenticator } from "../service/src/cloudflare/account-auth.ts";
+import { createHostedInventoryHandler, type HostedInventoryEnv, InventoryAccount, InventoryPool } from "../service/src/cloudflare/hosted-worker.ts";
+import { createCloudflareSqliteInventoryStore } from "../service/src/storage/cloudflare-sqlite-inventory-store.ts";
+import { createRegisterManagedSku } from "../service/src/features/managed-sku/index.ts";
+import { createSetOpeningBalance, type SetOpeningBalanceExecution } from "../service/src/application/set-opening-balance.ts";
+import type { OpeningBalanceResult, SetOpeningBalanceCommandV1 } from "../service/src/domain/opening-balance.ts";
 
 export class ProofInventoryPool extends InventoryPool {
 	/** Test harness helper to seed managed SKU and opening balance in SQLite DO storage */

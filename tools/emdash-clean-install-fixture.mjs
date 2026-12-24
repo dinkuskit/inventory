@@ -21,8 +21,8 @@ const siteDir = resolve(repairDir, "site");
 const cleanSite = process.env.EMDASH_CLEAN_INSTALL_SOURCE_DIR
 	? resolve(process.env.EMDASH_CLEAN_INSTALL_SOURCE_DIR)
 	: resolve(runDir, "clean-site");
-const pluginDir = resolve(repoRoot, "plugins/emdash-inventory");
-const previousTarball = resolve(cleanSite, "dinkuskit-emdash-inventory-0.0.0.tgz");
+const pluginDir = repoRoot;
+const previousTarball = resolve(cleanSite, "dinkuskit-inventory-0.0.0.tgz");
 
 function sha256(bytes) {
 	return createHash("sha256").update(bytes).digest("hex");
@@ -80,7 +80,6 @@ const before = {
 	dist: treeHash(distPaths),
 	manifest: sha256File(resolve(pluginDir, "emdash-plugin.jsonc")),
 	package: sha256File(resolve(pluginDir, "package.json")),
-	private: JSON.parse(readFileSync(resolve(pluginDir, "package.json"), "utf8")).private === true,
 	previousTarballSha256: existsSync(previousTarball) ? sha256File(previousTarball) : null,
 	previousTarballBytes: existsSync(previousTarball) ? statSync(previousTarball).size : null,
 };
@@ -94,8 +93,7 @@ const bundle = spawnSync("npm", ["run", "bundle:plugin"], {
 writeFileSync(resolve(repairDir, "bundle.log"), `${bundle.stdout || ""}\n${bundle.stderr || ""}`);
 if (bundle.status !== 0) throw new Error(`plugin bundle exited ${bundle.status}`);
 
-const packageAfter = JSON.parse(readFileSync(resolve(pluginDir, "package.json"), "utf8"));
-if (packageAfter.private !== true) throw new Error("plugin package private flag changed");
+if (sha256File(resolve(pluginDir, "package.json")) !== before.package) throw new Error("plugin package manifest changed during bundle");
 const manifestAfter = sha256File(resolve(pluginDir, "emdash-plugin.jsonc"));
 if (manifestAfter !== before.manifest) throw new Error("plugin manifest changed during bundle");
 const distAfter = treeHash(walkFiles(resolve(pluginDir, "dist")).filter(path => !path.endsWith(".tar.gz") && !path.endsWith(".tgz")));
@@ -136,7 +134,7 @@ writeFileSync(resolve(siteDir, "package.json"), JSON.stringify({
 	dependencies: {
 		"@astrojs/node": versions["@astrojs/node"],
 		"@astrojs/react": versions["@astrojs/react"],
-		"@dinkuskit/emdash-inventory": `file:${packedName}`,
+		"@dinkuskit/inventory": `file:${packedName}`,
 		"@emdash-cms/sandbox-workerd": versions["@emdash-cms/sandbox-workerd"],
 		astro: versions.astro,
 		emdash: versions.emdash,
@@ -183,7 +181,7 @@ const install = spawnSync("npm", ["install", "--offline", "--ignore-scripts", "-
 });
 writeFileSync(resolve(repairDir, "npm-install.log"), `${install.stdout || ""}\n${install.stderr || ""}`);
 if (install.status !== 0) throw new Error(`npm install of packed plugin exited ${install.status}`);
-const installedDir = resolve(siteDir, "node_modules/@dinkuskit/emdash-inventory");
+const installedDir = resolve(siteDir, "node_modules/@dinkuskit/inventory");
 const installedStat = lstatSync(installedDir);
 if (installedStat.isSymbolicLink()) throw new Error("Installed plugin is a symlink");
 
@@ -198,8 +196,7 @@ const provenance = {
 	distHashBeforeBundle: before.dist,
 	distHashAfterBundle: distAfter,
 	manifestSha256: manifestAfter,
-	packageSha256: sha256File(resolve(pluginDir, "package.json")),
-	private: true,
+	packageSha256: before.package,
 	installedRealpathIsSymlink: false,
 	pinned: versions,
 	ports: { host: CLEAN_INSTALL_HOST_PORT, reservedPeer: CLEAN_INSTALL_RESERVED_PEER_PORT, peerBound: false },

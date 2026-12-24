@@ -24,12 +24,12 @@ are runtime/proof data. They are not committed to this public repository.
 
 | Module | Owns | Does not own |
 | --- | --- | --- |
-| `src/storage/cloudflare-sqlite-inventory-store.ts` | Production `InventoryStore` implementation over one Durable Object's SQLite storage | Object routing, HTTP, tenant defaults, authentication |
-| `src/cloudflare/schema.ts` | Monotonic per-object SQL schema migrations and schema status | Cloudflare namespace lifecycle or application commands |
-| `src/cloudflare/worker.ts` | Pool-to-object routing and read-only same-account RPC | Public inventory API, storefront binding, auth sessions, opening-balance exposure |
-| `wrangler.jsonc` | Generic Worker, Durable Object binding, SQLite class export, no-public-route posture | Account ID, tenant route, secrets, SKU/pool/location values |
-| `tools/cloudflare-remote-probe.ts` | Local-only adapter from a loopback request to the deployed same-account service binding | Deployment, credentials, persisted defaults, stock writes |
-| `wrangler.probe.jsonc` | Local development configuration for a remote service binding | A deployable production surface |
+| `service/src/storage/cloudflare-sqlite-inventory-store.ts` | Production `InventoryStore` implementation over one Durable Object's SQLite storage | Object routing, HTTP, tenant defaults, authentication |
+| `service/src/cloudflare/schema.ts` | Monotonic per-object SQL schema migrations and schema status | Cloudflare namespace lifecycle or application commands |
+| `service/src/cloudflare/worker.ts` | Pool-to-object routing and read-only same-account RPC | Public inventory API, storefront binding, auth sessions, opening-balance exposure |
+| `service/wrangler.jsonc` | Generic Worker, Durable Object binding, SQLite class export, no-public-route posture | Account ID, tenant route, secrets, SKU/pool/location values |
+| `service/tools/cloudflare-remote-probe.ts` | Local-only adapter from a loopback request to the deployed same-account service binding | Deployment, credentials, persisted defaults, stock writes |
+| `service/wrangler.probe.jsonc` | Local development configuration for a remote service binding | A deployable production surface |
 
 The platform-neutral root API remains free of Cloudflare runtime imports. The
 Cloudflare adapter is a deployment entrypoint, not a replacement command

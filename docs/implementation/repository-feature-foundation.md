@@ -55,9 +55,9 @@ The initial stable IDs are:
 
 The map separately records shared kernel and adapter ownership:
 
-- `src/storage/inventory-store.ts` is the platform-neutral persistence port;
+- `service/src/storage/inventory-store.ts` is the platform-neutral persistence port;
 - the local SQLite adapter is disposable-test-only;
-- the Cloudflare SQLite adapter and `src/cloudflare/` are production adapter
+- the Cloudflare SQLite adapter and `service/src/cloudflare/` are production adapter
   surfaces, not domain features;
 - feature code may use only dependencies declared by the architecture rules.
 
@@ -66,17 +66,17 @@ The map separately records shared kernel and adapter ownership:
 Only the two existing managed-SKU implementation files move:
 
 ```text
-src/domain/managed-sku.ts
-  -> src/features/managed-sku/domain.ts
+service/src/domain/managed-sku.ts
+  -> service/src/features/managed-sku/domain.ts
 
-src/application/register-managed-sku.ts
-  -> src/features/managed-sku/register.ts
+service/src/application/register-managed-sku.ts
+  -> service/src/features/managed-sku/register.ts
 ```
 
 The new public feature entry is:
 
 ```ts
-// src/features/managed-sku/index.ts
+// service/src/features/managed-sku/index.ts
 export {
   MANAGED_SKU_UNIT,
   REGISTER_MANAGED_SKU_TYPE,
@@ -101,7 +101,7 @@ export type {
 } from "./register.ts";
 ```
 
-`src/index.ts` composes this feature only through its `index.ts`. Code outside
+`service/src/index.ts` composes this feature only through its `index.ts`. Code outside
 the feature may not import `domain.ts` or `register.ts` directly. Storage
 adapters consume `ManagedSkuRecord` and `RegisterManagedSkuResult` through the
 feature entry. Managed-SKU tests consume either the package root or the feature
@@ -109,8 +109,8 @@ entry; only adapter-focused tests may import adapter internals.
 
 The feature retains its existing declared dependencies:
 
-- `src/domain/opening-balance.ts` for canonical command hashing and principals;
-- `src/storage/inventory-store.ts` for the platform-neutral transaction port.
+- `service/src/domain/opening-balance.ts` for canonical command hashing and principals;
+- `service/src/storage/inventory-store.ts` for the platform-neutral transaction port.
 
 Those dependencies do not reverse ownership: managed-SKU still owns no SQL,
 Cloudflare runtime, location, quantity, receipt, or Commerce state.
@@ -145,11 +145,11 @@ The architecture audit fails when:
 
 - `FEATURE_MAP.md` is absent, incomplete, contains duplicate IDs, references a
   missing path, or names a noncanonical verifier;
-- a mapped migrated feature lacks `src/features/<domain>/index.ts`;
+- a mapped migrated feature lacks `service/src/features/<domain>/index.ts`;
 - code outside a migrated feature imports one of its internal files;
 - a feature imports another feature anywhere except its `index.ts`;
 - a migrated feature imports undeclared shared kernel or adapter source;
-- `src/index.ts` bypasses a feature entry;
+- `service/src/index.ts` bypasses a feature entry;
 - the managed-SKU feature entry and root no longer expose identical runtime
   symbols;
 - the canonical verifier or its repo-local skill is missing.
@@ -179,7 +179,7 @@ archived, and unknown location admission. Application source remains unchanged.
 
 ### Symbols and paths
 
-- Five source files import the old `src/domain/managed-sku.ts` path: the
+- Five source files import the old `service/src/domain/managed-sku.ts` path: the
   registration application, package root, shared store contract, and both
   SQLite adapters.
 - Three consumers import the old registration-application path: package root,

@@ -191,13 +191,13 @@ runtime call.
 
 Direct Inventory consumers:
 
-- `src/features/managed-sku/domain.ts`,
-  `src/features/managed-sku/register.ts`, and its public `index.ts`;
-- the shared command/result union in `src/domain/location-registry.ts`;
-- `src/storage/inventory-store.ts` and both SQLite adapters;
+- `service/src/features/managed-sku/domain.ts`,
+  `service/src/features/managed-sku/register.ts`, and its public `index.ts`;
+- the shared command/result union in `service/src/domain/location-registry.ts`;
+- `service/src/storage/inventory-store.ts` and both SQLite adapters;
 - aggregate/read, opening-preview, and opening-commit code that resolve
   registered identity;
-- `src/cloudflare/schema.ts`, Worker record counts, public exports, fixtures,
+- `service/src/cloudflare/schema.ts`, Worker record counts, public exports, fixtures,
   and all registration/opening/read tests; and
 - docs and `bin/verify-managed-sku`.
 

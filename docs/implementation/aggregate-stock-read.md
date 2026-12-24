@@ -116,14 +116,14 @@ database tables, or deployment configuration.
 
 Affected production files:
 
-- `src/domain/inventory-read.ts`: additive types, normalization, and errors.
-- `src/application/read-inventory.ts`: additive aggregate read application.
-- `src/storage/inventory-store.ts`: one additive snapshot method and types.
-- `src/storage/local-sqlite-test-store.ts`: local SQLite snapshot query.
-- `src/storage/cloudflare-sqlite-inventory-store.ts`: Durable Object SQLite
+- `service/src/domain/inventory-read.ts`: additive types, normalization, and errors.
+- `service/src/application/read-inventory.ts`: additive aggregate read application.
+- `service/src/storage/inventory-store.ts`: one additive snapshot method and types.
+- `service/src/storage/local-sqlite-test-store.ts`: local SQLite snapshot query.
+- `service/src/storage/cloudflare-sqlite-inventory-store.ts`: Durable Object SQLite
   snapshot query.
-- `src/cloudflare/worker.ts`: additive Durable Object/service methods.
-- `src/index.ts`: additive platform-neutral exports only.
+- `service/src/cloudflare/worker.ts`: additive Durable Object/service methods.
+- `service/src/index.ts`: additive platform-neutral exports only.
 
 Direct consumers of `InventoryStore` are the two repository-owned storage
 adapters and the application factories. Existing one-location balance reads,

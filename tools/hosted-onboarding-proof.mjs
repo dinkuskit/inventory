@@ -13,7 +13,7 @@ import { createDialect } from "emdash/db/sqlite";
 import { EmDashRuntime, dispatchPluginApiRequest } from "emdash/internal/plugin-test-runtime";
 import { WorkerdSandboxRunner } from "@emdash-cms/sandbox-workerd";
 import { validateBlockResponse } from "@emdash-cms/blocks/server";
-import { pkceMatches } from "../src/features/store-connect/index.ts";
+import { pkceMatches } from "../service/src/features/store-connect/index.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const run = resolve(root, process.env.EMDASH_HOSTED_PROOF_RUN_DIR ?? ".grilltrack/work/store-connect");
@@ -159,8 +159,8 @@ async function transport(url, init) {
 	return new Response("Not Found", { status: 404 });
 }
 
-const manifest = JSON.parse(await readFile(resolve(root, "plugins/emdash-inventory/dist/manifest.json"), "utf8"));
-const code = await readFile(resolve(root, "plugins/emdash-inventory/dist/plugin.mjs"), "utf8");
+const manifest = JSON.parse(await readFile(resolve(root, "dist/manifest.json"), "utf8"));
+const code = await readFile(resolve(root, "dist/plugin.mjs"), "utf8");
 let runner;
 const runtime = await EmDashRuntime.create({ config: { database: sqlite({ url: ":memory:" }) }, plugins: [], createDialect, createStorage: null, sandboxEnabled: true,
 	sandboxedPluginEntries: [{ ...manifest, options: {}, code, adminPages: manifest.admin.pages, settingsSchema: manifest.admin.settingsSchema }],

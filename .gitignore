@@ -3,6 +3,8 @@ dist/
 .astro/
 coverage/
 .wrangler/
+.tmp/
+.emdash-release/
 *.tgz
 .env
 .env.*

@@ -7,8 +7,8 @@ import {
 	createReserveCheckoutBasket,
 } from "../src/index.ts";
 import { createLocalSqliteTestStore } from "../src/storage/local-sqlite-test-store.ts";
-import { createFixtureLocation } from "../tests/helpers/location-fixture.mjs";
-import { createFixtureManagedSku } from "../tests/helpers/managed-sku-fixture.mjs";
+import { createFixtureLocation } from "../spec/helpers/location-fixture.mjs";
+import { createFixtureManagedSku } from "../spec/helpers/managed-sku-fixture.mjs";
 
 const filePath = process.argv[2];
 if (typeof filePath !== "string" || filePath.trim() === "") {

@@ -32,8 +32,20 @@ rule remains in force. SmokySkills is enabled only after
 maintainer access and an immutable commit pin are supplied.
 
 In Claude Code cloud sessions `.claude/hooks/session-start.sh` checks Node
-against the version CI pins, runs `npm ci` and `./scripts/agent-skills`, then
+against `.nvmrc`, runs `npm ci` at the root and in `service/`, runs `./scripts/agent-skills`, then
 reports anything missing; read that report before running project scripts.
+
+## Layout
+
+- The repository root is the EmDash plugin and the npm package
+  `@dinkuskit/inventory`: `emdash-plugin.jsonc`, `src/plugin.ts`, `src/cli/`,
+  `src/client/`, and `tests/`.
+- `service/` is the ledger and its Cloudflare Workers, with its own
+  `package.json`, lockfile, `wrangler*.jsonc` and `spec/`. Install both with
+  `npm ci` at the root and in `service/`. Run Wrangler from `service/`.
+- The package `files` list is exact and tested. Nothing from `service/` or a
+  test may enter the npm package.
+- Pull requests carry a changeset; see [docs/RELEASING.md](docs/RELEASING.md).
 
 ## Source priority
 
@@ -78,7 +90,7 @@ reports anything missing; read that report before running project scripts.
 - Product decisions flow through GrillTrack; no code lands before its domain
   is grilled and locked.
 - `FEATURE_MAP.md` is the machine-checked ownership contract. Migrated features
-  expose one `src/features/<domain>/index.ts`; outside code may not import their
+  expose one `service/src/features/<domain>/index.ts`; outside code may not import their
   internals. `bin/verify-inventory quick|full` is the canonical repository gate.
 - Implementation goes through isolated branches or worktrees and PRs with
   tests and proof. Docs-only PRs may skip code review rails; code PRs may

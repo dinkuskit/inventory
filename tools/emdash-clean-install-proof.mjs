@@ -45,10 +45,10 @@ if (preservedDatabases.has(configuredDatabase.path)) {
 	throw new Error(`Built EmDash database is preserved (${configuredDatabase.path})`);
 }
 
-const tarballPath = resolve(siteDir, "dinkuskit-emdash-inventory-0.0.0.tgz");
+const tarballPath = resolve(siteDir, "dinkuskit-inventory-0.0.0.tgz");
 const tarballBytes = readFileSync(tarballPath);
 const tarballSha256 = createHash("sha256").update(tarballBytes).digest("hex");
-const installedPkgDir = resolve(siteDir, "node_modules/@dinkuskit/emdash-inventory");
+const installedPkgDir = resolve(siteDir, "node_modules/@dinkuskit/inventory");
 if (lstatSync(installedPkgDir).isSymbolicLink()) {
 	throw new Error("Installed plugin is a symlink");
 }

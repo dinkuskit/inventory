@@ -12,35 +12,35 @@ const root = new URL("../../", import.meta.url);
 test("accepts public feature entries and declared feature dependencies", () => {
 	assert.deepEqual(
 		findImportViolations(
-			"src/index.ts",
+			"service/src/index.ts",
 			'export * from "./features/managed-sku/index.ts";',
 		),
 		[],
 	);
 	assert.deepEqual(
 		findImportViolations(
-			"src/features/stock-adjustment/adjust.ts",
+			"service/src/features/stock-adjustment/adjust.ts",
 			'import type { InventoryStore } from "../../storage/inventory-store.ts";',
 		),
 		[],
 	);
 	assert.deepEqual(
 		findImportViolations(
-			"src/application/read-inventory.ts",
+			"service/src/application/read-inventory.ts",
 			'import type { StockAdjustmentResult } from "../features/stock-adjustment/index.ts";',
 		),
 		[],
 	);
 	assert.deepEqual(
 		findImportViolations(
-			"src/features/managed-sku/register.ts",
+			"service/src/features/managed-sku/register.ts",
 			'import type { InventoryStore } from "../../storage/inventory-store.ts";',
 		),
 		[],
 	);
 	assert.deepEqual(
 		findImportViolations(
-			"src/features/managed-sku/domain.ts",
+			"service/src/features/managed-sku/domain.ts",
 			'import { digestCanonicalValue } from "../../domain/opening-balance.ts";',
 		),
 		[],
@@ -50,35 +50,35 @@ test("accepts public feature entries and declared feature dependencies", () => {
 test("rejects deep feature imports and undeclared feature dependencies", () => {
 	assert.equal(
 		findImportViolations(
-			"src/index.ts",
+			"service/src/index.ts",
 			'export * from "./features/managed-sku/domain.ts";',
 		).length,
 		1,
 	);
 	assert.equal(
 		findImportViolations(
-			"tests/consumer.test.mjs",
+			"service/spec/consumer.test.mjs",
 			'import { createAdjustStock } from "../src/features/stock-adjustment/adjust.ts";',
 		).length,
 		1,
 	);
 	assert.equal(
 		findImportViolations(
-			"src/features/stock-adjustment/adjust.ts",
+			"service/src/features/stock-adjustment/adjust.ts",
 			'import { initializeCloudflareInventorySchema } from "../../cloudflare/schema.ts";',
 		).length,
 		1,
 	);
 	assert.equal(
 		findImportViolations(
-			"tests/consumer.test.mjs",
+			"service/spec/consumer.test.mjs",
 			'import { createRegisterManagedSku } from "../src/features/managed-sku/register.ts";',
 		).length,
 		1,
 	);
 	assert.equal(
 		findImportViolations(
-			"src/features/managed-sku/register.ts",
+			"service/src/features/managed-sku/register.ts",
 			'import { initializeCloudflareInventorySchema } from "../../cloudflare/schema.ts";',
 		).length,
 		1,

@@ -38,11 +38,6 @@ test("connection session uses the authorized settings API", () => {
 	assert.doesNotMatch(host, /state:selected-sku/);
 });
 
-test("plugin package stays private", () => {
-	const pkg = JSON.parse(readFileSync(resolve(root, "plugins/emdash-inventory/package.json"), "utf8"));
-	assert.equal(pkg.private, true);
-});
-
 test("prefixed token hash is unpadded sha256 base64url", () => {
 	const token = "ec_pat_example";
 	assert.equal(hashPrefixedToken(token), createHash("sha256").update(token).digest("base64url"));

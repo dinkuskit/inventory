@@ -11,7 +11,7 @@ trap 'rm -rf -- "$verify_temp"' EXIT HUP INT TERM
 npm run typecheck:cloudflare
 node --test tests/workflows/cloudflare-deployment-contract.test.mjs
 npm run test:cloudflare
-npm exec -- wrangler deploy \
-	--config wrangler.jsonc \
+service/node_modules/.bin/wrangler deploy \
+	--config service/wrangler.jsonc \
 	--dry-run \
 	--outdir "$verify_temp"

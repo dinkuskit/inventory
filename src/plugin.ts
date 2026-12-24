@@ -1,4 +1,4 @@
-import { MANAGED_SKU_UNITS } from "../../../src/features/managed-sku/index.ts";
+import { MANAGED_SKU_UNITS } from "../service/src/features/managed-sku/index.ts";
 import type { SandboxedPlugin } from "emdash/plugin";
 import { pluginResponse } from "emdash/plugin";
 import type { PluginContext } from "emdash";
@@ -29,7 +29,7 @@ import {
 	tokenPendingSchema,
 	tokenSuccessSchema,
 	type StoreConnectSession,
-} from "../../../src/features/store-connect/index.ts";
+} from "../service/src/features/store-connect/index.ts";
 const LOC_MOVE_KEY = "state:location-move-intent";
 const ADJ_KEY = "state:stock-adjustment-intent";
 const OPEN_KEY = "state:opening-balance-intent";

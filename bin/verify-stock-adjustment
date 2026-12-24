@@ -6,9 +6,9 @@ repo_root=$(dirname -- "$script_dir")
 cd "$repo_root"
 
 node --experimental-sqlite --experimental-strip-types \
-	--test tests/stock-adjustment/*.test.mjs
+	--test service/spec/stock-adjustment/*.test.mjs
 
-npx vitest run --config vitest.config.ts \
-	tests/cloudflare/stock-adjustment.test.mjs
+npm run test:cloudflare -- \
+	spec/cloudflare/stock-adjustment.test.mjs
 
 exec npm run typecheck:cloudflare
