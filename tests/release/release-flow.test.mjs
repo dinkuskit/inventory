@@ -474,7 +474,7 @@ test("release inventory failures abort beta tagging and release checks", async (
 });
 
 test("validateBetaPromotionGate enforces the beta at its release branch tip, not yet released, in the Registry, with @running proof", () => {
-  const betaSha = "1234567890abcdef1234567890abcdef12345678";
+  const betaSha = "a".repeat(40);
   const proofRef = "https://github.com/dinkuskit/live-journeys/actions/runs/100 (0.1.1-beta.1 @running pass)";
   const base = {
     targetVersion: "0.1.1",
@@ -485,7 +485,7 @@ test("validateBetaPromotionGate enforces the beta at its release branch tip, not
     proofRef,
   };
 
-  const moved = validateBetaPromotionGate({ ...base, branchTipSha: "fedcba0987654321fedcba0987654321fedcba09" });
+  const moved = validateBetaPromotionGate({ ...base, branchTipSha: "b".repeat(40) });
   assert.equal(moved.ok, false);
   assert.equal(moved.code, "release_branch_advanced_since_beta");
 
@@ -545,7 +545,7 @@ test("beta proof gate requires exact version token and explicit passing @running
     assert.equal(evaluateBetaProofRef(passing, "0.9.0-beta.8").ok, true, passing);
   }
 
-  const betaSha = "1234567890abcdef1234567890abcdef12345678";
+  const betaSha = "a".repeat(40);
   const gateBase = {
     targetVersion: "0.9.0",
     betaVersion: "0.9.0-beta.8",
@@ -607,7 +607,7 @@ test("insertChangelogSection puts a version above the newest section once", () =
 });
 
 test("verifyApprovedBetaSourceTree and verifyVersionOnlyPackageMetadata enforce version-only package.json and package-lock.json diffs", () => {
-  const betaSha = "abcdef1234567890abcdef1234567890abcdef12";
+  const betaSha = "a".repeat(40);
   const proof = {
     betaVersion: "0.1.1-beta.1",
     betaSha,
