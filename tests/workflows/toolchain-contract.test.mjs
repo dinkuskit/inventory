@@ -9,17 +9,17 @@ const lockfile = JSON.parse(
 );
 
 test("declares the exact EmDash toolchain and its Node floor", () => {
-	assert.equal(manifest.devDependencies.emdash, "1.7.1");
-	assert.equal(manifest.devDependencies["@emdash-cms/blocks"], "1.7.1");
+	assert.equal(manifest.devDependencies.emdash, "1.8.0");
+	assert.equal(manifest.devDependencies["@emdash-cms/blocks"], "1.8.0");
 	assert.equal(manifest.devDependencies["@emdash-cms/plugin-cli"], "0.13.9");
-	assert.equal(manifest.devDependencies["@emdash-cms/sandbox-workerd"], "0.9.10");
+	assert.equal(manifest.devDependencies["@emdash-cms/sandbox-workerd"], "0.9.11");
 	assert.equal(manifest.engines.node, ">=24.15.0 <25");
-	assert.equal(lockfile.packages[""].devDependencies.emdash, "1.7.1");
+	assert.equal(lockfile.packages[""].devDependencies.emdash, "1.8.0");
 	assert.equal(lockfile.packages[""].engines.node, ">=24.15.0 <25");
 	assert.equal(lockfile.packages["node_modules/astro"].engines.node, ">=22.12.0");
 	assert.equal(lockfile.packages["node_modules/@emdash-cms/plugin-types"].version, "0.6.1");
-	assert.equal(lockfile.packages["node_modules/@emdash-cms/admin"].version, "1.7.1");
-	assert.equal(lockfile.packages["node_modules/@emdash-cms/auth"].version, "1.7.1");
+	assert.equal(lockfile.packages["node_modules/@emdash-cms/admin"].version, "1.8.0");
+	assert.equal(lockfile.packages["node_modules/@emdash-cms/auth"].version, "1.8.0");
 	assert.equal(
 		lockfile.packages["node_modules/@emdash-cms/registry-verification"].version,
 		"0.4.1",

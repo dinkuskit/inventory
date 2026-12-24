@@ -50,8 +50,8 @@ infrastructure details. Without issuer configuration the hosted Worker returns
 
 ## Proof
 
-The exact scaffold/runtime pin is `emdash@1.0.1`, Block Kit `1.0.1`,
-plugin CLI `0.13.1`, workerd sandbox runner `0.9.1`, JOSE `6.2.12`.
+The exact scaffold/runtime pin is `emdash@1.8.0`, Block Kit `1.8.0`,
+plugin CLI `0.13.9`, workerd sandbox runner `0.9.11`, JOSE `6.2.12`.
 The service keeps compatibility date `2026-08-28` because the pinned local
 workerd binary does not support today's date. This is a local runtime limit.
 

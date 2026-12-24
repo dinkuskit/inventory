@@ -26,7 +26,7 @@ behavior-preserving migration cycles are confirmed.
 
 ## Toolchain pin
 
-- Exact `emdash@1.0.1` is the development scaffold pin with a lockfile. The
+- Exact `emdash@1.8.0` is the development scaffold pin with a lockfile. The
   kernel does not import EmDash; this is not a plugin runtime or
   minimum-compatible-version claim.
 - Prior scaffold install proof: `proof/emdash-0.41.0-pin-20260926/`. Current sandbox proof is recorded with hosted onboarding.
