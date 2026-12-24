@@ -160,7 +160,7 @@ test("location move: renders form when 2+ locations and 1+ SKUs exist", async ()
 	const res = await plugin.routes.admin.handler({ input: { type: "page_load", page: "/inventory" }, user: { id: ADMIN_A } }, ctx);
 
 	const blockIds = res.blocks.map(b => b.block_id).filter(Boolean);
-	assert.ok(blockIds.includes("location-move"), "Should render location-move form");
+	assert.ok(blockIds.some(id => id.startsWith("location-move:")), "Should render location-move form");
 });
 
 test("location move: rejects preview with identical from and to locations", async () => {

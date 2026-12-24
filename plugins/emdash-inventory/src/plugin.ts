@@ -360,15 +360,49 @@ function registrationForm(sku?: string, displayName?: string, unit = "each"): Bl
 }
 
 type SelectOption = { label: string; value: string };
-function locationMoveForm(locations: SelectOption[], skus: SelectOption[], fields: {
-	originLocationId: string; destinationLocationId: string; skuId: string; quantity?: string;
+type ManagedSku = z.infer<PluginSchemas["managedSkuSchema"]>;
+// EmDash rejects a page above 2,000 response nodes, and each option costs three.
+const SKU_OPTION_LIMIT = 100;
+function skuOption(sku: ManagedSku): SelectOption { return { label: `${sku.displayName} (${sku.sku})`, value: sku.inventorySkuId }; }
+// The admin keeps a form's typed values for as long as its block_id is unchanged.
+// Naming the SKU in the id stops a form from submitting the SKU chosen before it.
+function formId(name: string, ...parts: string[]) { return `${name}:${JSON.stringify(parts)}`; }
+function chosenSkuField(sku: ManagedSku) { return selectField("sku_id", "Chosen SKU", [skuOption(sku)], sku.inventorySkuId); }
+function skuPicker(skus: ManagedSku[], selected: ManagedSku, locations: SelectOption[], locationId: string, search: string): Block[] {
+	const words = search.toLowerCase().split(/\s+/u).filter(Boolean);
+	const matches = skus.filter(sku => {
+		const text = skuOption(sku).label.toLowerCase();
+		return words.every(word => text.includes(word));
+	});
+	const kept = !matches.slice(0, SKU_OPTION_LIMIT).includes(selected);
+	const listed = (kept ? [selected, ...matches] : matches).slice(0, SKU_OPTION_LIMIT);
+	const blocks: Block[] = [{
+		type: "form",
+		block_id: formId("select-stock-view", locationId, selected.inventorySkuId, search),
+		fields: [
+			selectField("location_id", "Active location", locations, locationId),
+			{ ...textField("sku_search", "Search SKUs by name or code"), initial_value: search || undefined },
+			selectField("sku_id", "Registered SKU", listed.map(skuOption), selected.inventorySkuId),
+		],
+		submit: { label: "Search / view stock", action_id: "select_stock" },
+	}];
+	const found = search
+		? `${matches.length || "No"} ${matches.length === 1 ? "SKU matches" : "SKUs match"} "${search}".`
+		: `${skus.length} SKUs registered.`;
+	const capped = matches.length > SKU_OPTION_LIMIT ? ` The list shows ${SKU_OPTION_LIMIT}. Search by name or code to narrow it.` : "";
+	const current = kept ? ` ${skuOption(selected).label} stays listed because it is the chosen SKU.` : "";
+	if (search || capped) blocks.push(context(found + capped + current));
+	return blocks;
+}
+function locationMoveForm(locations: SelectOption[], sku: ManagedSku, fields: {
+	originLocationId: string; destinationLocationId: string; quantity?: string;
 }): Block {
 	return {
-		type: "form", block_id: "location-move",
+		type: "form", block_id: formId("location-move", sku.inventorySkuId, fields.originLocationId),
 		fields: [
 			selectField("from_location_id", "From location", locations, fields.originLocationId),
 			selectField("to_location_id", "To location", locations, fields.destinationLocationId),
-			selectField("sku_id", "Registered SKU", skus, fields.skuId),
+			chosenSkuField(sku),
 			{ ...textField("quantity_value", "Quantity"), initial_value: fields.quantity },
 		],
 		submit: { label: "Preview location move", action_id: "preview_location_move" },
@@ -834,7 +868,7 @@ type StockPreviewDraft = {
 };
 function draftText(value: unknown) { return typeof value === "string" ? value : undefined; }
 
-async function render(ctx: PluginContext, adminId: string, draft?: StockPreviewDraft): Promise<BlockResponse> {
+async function render(ctx: PluginContext, adminId: string, draft?: StockPreviewDraft, skuSearch = ""): Promise<BlockResponse> {
 	const s = schemas();
 	if (await obsoleteSessionRevision(ctx)) {
 		return page([
@@ -940,12 +974,11 @@ async function render(ctx: PluginContext, adminId: string, draft?: StockPreviewD
 				const { locations } = s.locationsSchema.parse(await api(ctx, session.token, session.siteId, "/v1/locations"));
 				const { skus } = s.managedSkuListSchema.parse(await api(ctx, session.token, session.siteId, "/v1/skus"));
 				const locationOptions = locations.map(location => ({ label: location.name, value: location.locationId }));
-				const skuOptions = skus.map(sku => ({ label: `${sku.displayName} (${sku.sku})`, value: sku.inventorySkuId }));
-				if ([draft.originLocationId, draft.destinationLocationId].every(id => locationOptions.some(option => option.value === id)) &&
-					skuOptions.some(option => option.value === draft.skuId)) {
+				const draftSku = skus.find(sku => sku.inventorySkuId === draft.skuId);
+				if (draftSku && [draft.originLocationId, draft.destinationLocationId].every(id => locationOptions.some(option => option.value === id))) {
 					return page([
 						alert("Not enough stock to move", "No stock moved. Reduce the quantity or choose another source location, then preview the move again."),
-						locationMoveForm(locationOptions, skuOptions, { ...draft, quantity: draft.quantity.value }),
+						locationMoveForm(locationOptions, draftSku, { ...draft, quantity: draft.quantity.value }),
 						button("clear_location_move_result", "Back to Inventory", move.commandId),
 					]);
 				}
@@ -1028,7 +1061,6 @@ async function render(ctx: PluginContext, adminId: string, draft?: StockPreviewD
 	const selectedSkuId = selectedSku?.inventorySkuId;
 	const activeLocation = locations.locations.find(l => l.locationId === selectedLocId) ?? locations.locations[0];
 	const locationOptions = locations.locations.map(location => ({ label: location.name, value: location.locationId }));
-	const skuOptions = skuList.skus.map(sku => ({ label: `${sku.displayName} (${sku.sku})`, value: sku.inventorySkuId }));
 
 	let stockBalance: {
 		onHand: string;
@@ -1073,12 +1105,8 @@ async function render(ctx: PluginContext, adminId: string, draft?: StockPreviewD
 		registrationForm(),
 	];
 
-	if (skuOptions.length > 0) blocks.push({
-		type: "form",
-		block_id: "select-stock-view",
-		fields: [selectField("location_id", "Active location", locationOptions, activeLocation?.locationId), selectField("sku_id", "Registered SKU", skuOptions, selectedSku?.inventorySkuId)],
-		submit: { label: "View stock", action_id: "select_stock" },
-	});
+	if (selectedSku) blocks.push(...skuPicker(skuList.skus, selectedSku, locationOptions, activeLocation.locationId, skuSearch));
+	else blocks.push(context("No SKUs are registered yet. Register one above to view or change its stock."));
 
 	if (selectedSkuId && activeLocation) {
 		const matchingDraft = draft?.locationId === activeLocation.locationId && draft.skuId === selectedSkuId ? draft : undefined;
@@ -1088,10 +1116,10 @@ async function render(ctx: PluginContext, adminId: string, draft?: StockPreviewD
 			if (correction) blocks.push(alert("Check the stock adjustment", "Enter a non-zero decimal change and a reason. No stock changed."));
 			blocks.push({
 				type: "form",
-				block_id: "adjust-stock",
+				block_id: formId("adjust-stock", selectedSkuId, activeLocation.locationId),
 				fields: [
 					selectField("location_id", "Active location", locationOptions, activeLocation.locationId),
-					selectField("sku_id", "Registered SKU", skuOptions, selectedSkuId),
+					chosenSkuField(selectedSku),
 					{ ...textField("delta_value", "Signed quantity delta (e.g. -2 or 5)"), initial_value: correction?.quantity },
 					{ ...textField("note", "Reason note"), initial_value: correction?.note },
 				],
@@ -1108,10 +1136,10 @@ async function render(ctx: PluginContext, adminId: string, draft?: StockPreviewD
 				if (correction) blocks.push(alert("Check the initial stock count", "Enter zero or a positive decimal count. No stock changed."));
 				blocks.push({
 					type: "form",
-					block_id: "opening-stock",
+					block_id: formId("opening-stock", selectedSkuId, activeLocation.locationId),
 					fields: [
 						selectField("location_id", "Active location", locationOptions, activeLocation.locationId),
-						selectField("sku_id", "Registered SKU", skuOptions, selectedSkuId),
+						chosenSkuField(selectedSku),
 						{ ...textField("quantity_value", "Initial quantity (non-negative)"), initial_value: correction?.quantity },
 					],
 					submit: { label: "Preview initial stock", action_id: "preview_opening_balance" },
@@ -1119,11 +1147,11 @@ async function render(ctx: PluginContext, adminId: string, draft?: StockPreviewD
 			}
 		}
 	}
-	if (locations.locations.length >= 2 && skuOptions.length > 0) {
+	if (locations.locations.length >= 2 && selectedSku) {
 		const defaultFrom = activeLocation?.locationId ?? locations.locations[0].locationId;
 		const defaultTo = (locations.locations.find(l => l.locationId !== defaultFrom) ?? locations.locations[1]).locationId;
-		blocks.push(locationMoveForm(locationOptions, skuOptions, {
-			originLocationId: defaultFrom, destinationLocationId: defaultTo, skuId: selectedSkuId ?? skuOptions[0].value,
+		blocks.push(locationMoveForm(locationOptions, selectedSku, {
+			originLocationId: defaultFrom, destinationLocationId: defaultTo,
 		}));
 	}
 
@@ -1167,7 +1195,8 @@ async function handleAdmin(routeCtx: { input: unknown; user?: { id?: string } },
 		if (interaction.type === "form_submit" && interaction.action_id === "select_stock") {
 			await setKvKey(ctx, "state:selected-location", interaction.values.location_id);
 			await setKvKey(ctx, "state:selected-sku", interaction.values.sku_id);
-			return await render(ctx, adminId);
+			// A search is not saved; it only filters the picker in this response.
+			return await render(ctx, adminId, undefined, draftText(interaction.values.sku_search)?.trim().slice(0, 200));
 		}
 
 		if (interaction.type === "form_submit" && interaction.action_id === "preview_location_move") {
