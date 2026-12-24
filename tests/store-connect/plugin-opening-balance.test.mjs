@@ -176,7 +176,7 @@ test("invalid initial count returns the same editable stock form without saving 
 	const submit = input => plugin.routes.admin.handler({ input, user: { id: "admin_a" } }, c);
 	const refused = await submit({ ...openingRequest, values: { ...openingRequest.values, quantity_value: "-1" } });
 	assert.equal(refused.blocks.find(block => block.type === "banner" && block.title === "Check the initial stock count")?.variant, "alert");
-	const form = refused.blocks.find(block => block.block_id === "opening-stock");
+	const form = refused.blocks.find(block => block.block_id?.startsWith("opening-stock:"));
 	assert.deepEqual(Object.fromEntries(form.fields.map(field => [field.action_id, field.initial_value])), {
 		location_id: "loc_1", sku_id: "sku_1", quantity_value: "-1",
 	});

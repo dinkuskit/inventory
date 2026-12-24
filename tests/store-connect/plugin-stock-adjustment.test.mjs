@@ -1094,14 +1094,14 @@ test("an invalid adjustment keeps both editable inputs; service failures do not 
 	for (const values of [{ ...previewInput.values, delta_value: "0" }, { ...previewInput.values, note: "   " }]) {
 		const refused = await submit(values);
 		assert.equal(refused.blocks.find(block => block.type === "banner" && block.title === "Check the stock adjustment")?.variant, "alert");
-		const form = refused.blocks.find(block => block.block_id === "adjust-stock");
+		const form = refused.blocks.find(block => block.block_id?.startsWith("adjust-stock:"));
 		assert.deepEqual(Object.fromEntries(form.fields.map(field => [field.action_id, field.initial_value])), values);
 		assert.equal(await ctx.kv.get("state:stock-adjustment-intent"), null);
 	}
 	outage = true;
 	const unavailable = await submit();
 	assert.ok(unavailable.blocks.some(block => block.title === "Connection could not be confirmed"));
-	assert.equal(unavailable.blocks.some(block => block.block_id === "adjust-stock"), false);
+	assert.equal(unavailable.blocks.some(block => block.block_id?.startsWith("adjust-stock:")), false);
 	assert.equal(await ctx.kv.get("state:stock-adjustment-intent"), null);
 	outage = false;
 	await submit();
