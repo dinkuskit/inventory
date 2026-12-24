@@ -1,5 +1,5 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
-import { z } from "zod";
+import * as z from "zod";
 import { MANAGED_SKU_UNITS } from "../features/managed-sku/index.ts";
 import { normalizeStockTransferCommand } from "../features/stock-transfer/index.ts";
 import { connectInputSchema, unavailableAccountOverview, type AccountPrincipal } from "../features/hosted-onboarding/index.ts";
