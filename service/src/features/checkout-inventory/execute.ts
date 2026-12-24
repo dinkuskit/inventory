@@ -795,14 +795,35 @@ export function createReleaseCheckoutBasket(
 	};
 }
 
+type CheckoutReserveOwner = Readonly<{ siteId: string; ticketIds: ReadonlySet<string> }>;
+
+function checkoutReserveOwner(
+	transaction: InventoryTransaction,
+	operationId: string,
+): CheckoutReserveOwner | null {
+	const stored = transaction.getCommand<CheckoutInventoryResult>(
+		checkoutReserveCommandId(operationId),
+	);
+	const receipt = stored?.result.outcome === "reserved" ? stored.result.receipt : null;
+	if (!receipt) return null;
+	return {
+		siteId: receipt.context.siteId,
+		ticketIds: new Set(receipt.holds.map((hold) => hold.after.reservationId)),
+	};
+}
+
 /**
  * The site whose checkout reserve minted this ticket, read from that reserve's
  * committed receipt. `undefined` when no such reservation exists; `null` when
  * it is not a checkout ticket or its reserve receipt cannot be found.
+ *
+ * A caller checking many tickets in one transaction passes one `owners` map so
+ * a basket's receipt is read once, not once per ticket.
  */
 export function checkoutTicketSiteId(
 	transaction: InventoryTransaction,
 	reservationId: string,
+	owners: Map<string, CheckoutReserveOwner | null> = new Map(),
 ): string | null | undefined {
 	const reservation = transaction.getReservation(reservationId);
 	if (reservation === null) return undefined;
@@ -814,12 +835,12 @@ export function checkoutTicketSiteId(
 		return null;
 	}
 	if (typeof operationId !== "string") return null;
-	const stored = transaction.getCommand<CheckoutInventoryResult>(
-		checkoutReserveCommandId(operationId),
-	);
-	const receipt = stored?.result.outcome === "reserved" ? stored.result.receipt : null;
-	if (!receipt?.holds.some((hold) => hold.after.reservationId === reservationId)) return null;
-	return receipt.context.siteId;
+	let owner = owners.get(operationId);
+	if (owner === undefined) {
+		owner = checkoutReserveOwner(transaction, operationId);
+		owners.set(operationId, owner);
+	}
+	return owner?.ticketIds.has(reservationId) ? owner.siteId : null;
 }
 
 /**

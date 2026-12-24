@@ -91,8 +91,9 @@ export function createLocalSingleStoreInventory({ store, siteId, poolId }: Conte
 				const ids = "reservationIds" in command.payload ? command.payload.reservationIds : [command.payload.reservationId];
 				// Ownership and source are immutable. Reuse the reserve receipt, not caller assertions.
 				await store.runTransaction(poolId, (tx) => {
+					const owners = new Map();
 					for (const id of ids) {
-						if (checkoutTicketSiteId(tx, id) !== siteId ||
+						if (checkoutTicketSiteId(tx, id, owners) !== siteId ||
 							tx.getReservation(id)?.locationId !== binding.defaultFulfillmentLocationId) {
 							throw new Error("unauthorized_ticket");
 						}
