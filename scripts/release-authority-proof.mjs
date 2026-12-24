@@ -451,7 +451,7 @@ async function runTagRun({ root, gitExec, env, events, tag }) {
         cliDeps(root, gitExec, env),
       );
       if (!check.alreadyPublished) {
-        events.push("credential:oidc-attest-provenance");
+        events.push("authority:oidc-attest-provenance");
         events.push(`registry:publish:${slug}@${version}`);
         (slug === BETA_REGISTRY_SLUG ? env.state.betaVersions : env.state.stableVersions).push(version);
       }
