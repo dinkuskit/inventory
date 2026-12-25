@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import plugin from "../../src/plugin.ts";
 
-const SERVICE = "https://inventory.dinkuskit.invalid";
 const ADMIN_A = "admin_test_1";
 const ADMIN_B = "admin_test_2";
 

@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import plugin from "../../src/plugin.ts";
 
-const SERVICE = "https://inventory.dinkuskit.invalid";
 const ADMIN_ID = "admin_test_1";
 
 function createMockKv() {

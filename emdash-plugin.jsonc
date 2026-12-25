@@ -2,14 +2,14 @@
 	"$schema": "./node_modules/@emdash-cms/plugin-cli/schemas/emdash-plugin.schema.json",
 	"slug": "dinkus-inventory",
 	"license": "MIT",
-	"publisher": "inventory.example.invalid",
+	"publisher": "did:plc:ekk4pjmkh3k3ql2kfoex3qt4",
 	"name": "DinkusKit Inventory",
 	"description": "Connect and administer your DinkusKit Inventory operation inside EmDash.",
 	"author": { "name": "DinkusKit" },
 	"security": { "url": "https://github.com/dinkuskit/inventory/security/advisories" },
 	"repo": "https://github.com/dinkuskit/inventory",
 	"capabilities": ["network:request"],
-	"allowedHosts": ["inventory.dinkuskit.invalid", "accounts.dinkuskit.invalid"],
+	"allowedHosts": ["dinkuskit.com", "inventory.dinkuskit.com"],
 	"admin": {
 		"pages": [{ "path": "/inventory", "label": "Inventory", "icon": "package" }],
 		"settingsSchema": { "connectionSession": { "type": "secret", "label": "Inventory session (managed automatically)" } }

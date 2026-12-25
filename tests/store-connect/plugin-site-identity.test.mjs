@@ -28,7 +28,7 @@ test("v2 Connect omits local identity and freezes the returned canonical identit
 		kv, settings,
 		http: { async fetch(url, init) {
 			requests.push(JSON.parse(init.body));
-			return Response.json({ protocol_version: 2, site_id: "server-site-1", connection_id: "connection_test_1", challenge: "challenge_test_1", verification_uri: "https://accounts.dinkuskit.invalid/account/connect?connection_id=connection_test_1", expires_in: 300, expires_at: Date.now() + 300000, interval: 5 });
+			return Response.json({ protocol_version: 2, site_id: "server-site-1", connection_id: "connection_test_1", challenge: "challenge_test_1", verification_uri: "https://dinkuskit.com/account/connect?connection_id=connection_test_1", expires_in: 300, expires_at: Date.now() + 300000, interval: 5 });
 		} },
 	};
 	await plugin.routes.admin.handler({ input: { type: "block_action", action_id: "connect" }, user: { id: "admin_test" } }, ctx);

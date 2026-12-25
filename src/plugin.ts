@@ -39,10 +39,9 @@ const CMD_SCHEMA = "dinkuskit.inventory.command/v1";
 const APP_JSON = "application/json";
 
 
-// Reserved non-routable defaults until DinkusKit configures the website and Inventory service.
-// The proof host maps these declared origins to local fixtures; shop owners never configure them.
-const SERVICE = "https://inventory.dinkuskit.invalid";
-const WEBSITE = "https://accounts.dinkuskit.invalid";
+// Keep both origins in sync with the manifest's allowedHosts.
+const SERVICE = "https://inventory.dinkuskit.com";
+const WEBSITE = "https://dinkuskit.com";
 type Session = StoreConnectSession;
 
 class InventoryApiError extends Error {

@@ -18,7 +18,7 @@ const VALID_CHALLENGE_SESSION = {
 	phase: "challenge",
 	connectionId: "conn-valid",
 	challenge: "chal-valid",
-	verificationUri: "https://accounts.dinkuskit.invalid/account/connect?connection_id=conn-valid",
+	verificationUri: "https://dinkuskit.com/account/connect?connection_id=conn-valid",
 	expiresAt: 9_000_000_000_000,
 	interval: 1000,
 	nextPoll: 0,

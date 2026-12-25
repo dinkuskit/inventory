@@ -118,10 +118,10 @@ const manifest = JSON.parse(await readFile(resolve(root, "dist/manifest.json"), 
 const code = await readFile(resolve(root, "dist/plugin.mjs"), "utf8");
 // Explicit component-only authority variant. Standard host/DNS/SSRF checks
 // remain before the finite transport; production package bytes are unchanged.
-const authorityAnchor = "https://inventory.dinkuskit.invalid";
+const authorityAnchor = "https://inventory.dinkuskit.com";
 if (code.split(authorityAnchor).length !== 2) throw new Error("Proof authority anchor differs");
 const proofCode = code.replace(authorityAnchor, PROOF_SERVICE_ORIGIN);
-const proofManifest = { ...manifest, allowedHosts: manifest.allowedHosts.map(host => host === "inventory.dinkuskit.invalid" ? "dinkuskit.com" : host) };
+const proofManifest = { ...manifest, allowedHosts: [new URL(PROOF_SERVICE_ORIGIN).hostname] };
 const uninstallProofTransport = installInventoryProofTransport(transport);
 
 let runner;
@@ -212,7 +212,7 @@ try {
  const registration = await ns.get(ns.idFromName(poolId)).registerSyntheticIdentity(poolId, principal.siteId, skuId);
  if (registration.outcome !== 'registered') throw new Error('Identity-only registration failed');
  const settings = createSettingsAccess(new OptionsRepository(runtime.db), 'dinkus-inventory', manifest.admin.settingsSchema);
- await settings.set('connectionSession', JSON.stringify({ phase: 'token', token: serviceToken, expiresAt: Date.now() + 86400000 }));
+ await settings.set('connectionSession', JSON.stringify({ phase: 'token', protocolVersion: 2, siteId: principal.siteId, token: serviceToken, expiresAt: Date.now() + 86400000 }));
  await runtime.db.insertInto('options').values(Object.entries({ 'state:site-id': principal.siteId, 'state:selected-location': locationId, 'state:selected-sku': skuId }).map(([id, value]) => ({ name: `plugin:dinkus-inventory:${id}`, value: JSON.stringify(value), revision: crypto.randomUUID() }))).execute();
  const initial = await canonicalSnapshot(locationId, skuId);
  if (initial.balance !== null) throw new Error('Proof must begin without seeded stock');
