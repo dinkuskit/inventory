@@ -290,11 +290,12 @@ export class InventoryPool extends DurableObject<InventoryWorkerEnv> {
 		const ticketIds = command.type === "stock.pack"
 			? [command.payload.reservationId]
 			: command.payload.reservationIds;
-		const foreign = await store.runTransaction(command.context.poolId, (transaction) =>
-			ticketIds.some(
-				(ticketId) => checkoutTicketSiteId(transaction, ticketId) !== command.context.siteId,
-			),
-		);
+		const foreign = await store.runTransaction(command.context.poolId, (transaction) => {
+			const owners = new Map();
+			return ticketIds.some(
+				(ticketId) => checkoutTicketSiteId(transaction, ticketId, owners) !== command.context.siteId,
+			);
+		});
 		if (foreign) return { outcome: "unauthorized_ticket" };
 		return this.executeStockPack(command, execution);
 	}
