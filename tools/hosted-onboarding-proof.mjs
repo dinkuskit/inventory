@@ -27,7 +27,7 @@ const service = new Miniflare(convertV4MiniflareOptions({ modules: true, script:
 const originalFetch = globalThis.fetch;
 globalThis.fetch = async (url, init) => {
 	const target = new URL(typeof url === "string" ? url : url instanceof URL ? url.href : url.url);
-	if (target.hostname === "cloudflare-dns.com" && ["inventory.dinkuskit.invalid", "accounts.dinkuskit.invalid"].includes(target.searchParams.get("name"))) {
+	if (target.hostname === "cloudflare-dns.com" && ["inventory.dinkuskit.com", "dinkuskit.com"].includes(target.searchParams.get("name"))) {
 		return Response.json({ Status: 0, Answer: target.searchParams.get("type") === "A" ? [{ type: 1, data: "93.184.216.34" }] : [] });
 	}
 	return originalFetch(url, init);
@@ -35,8 +35,9 @@ globalThis.fetch = async (url, init) => {
 
 const SITE_A = "http://localhost:4329";
 const SITE_B = "http://127.0.0.1:4330";
-const WEBSITE = "https://accounts.dinkuskit.invalid";
+const WEBSITE = "https://dinkuskit.com";
 const CLIENT = "dinkus-inventory-emdash";
+let fixtureSiteId = crypto.randomUUID();
 let fixtureAccount = "proof-account-one";
 let loseConnectResponse = false;
 let loseTokenResponse = false;
@@ -67,9 +68,10 @@ async function fetchPublicProof(runtime, pluginId, connectionId, origin = SITE_A
 }
 
 function websiteStart(body) {
-	if (body.client_id !== CLIENT || body.service !== "inventory" || body.code_challenge_method !== "S256") {
+	if (body.protocol_version !== 2 || Object.hasOwn(body, "site_id") || body.client_id !== CLIENT || body.service !== "inventory" || body.code_challenge_method !== "S256") {
 		return Response.json({ error: "invalid_request" }, { status: 400 });
 	}
+	const siteId = body.site_origin === SITE_B ? "site-b" : fixtureSiteId;
 	const connectionId = crypto.randomUUID();
 	const challenge = randomBytes(16).toString("hex");
 	const expiresIn = nextExpiresIn;
@@ -78,12 +80,12 @@ function websiteStart(body) {
 	overrideExpiresAt = null;
 	transactions.set(connectionId, {
 		connectionId, challenge, clientId: body.client_id, service: body.service,
-		siteId: body.site_id, siteOrigin: body.site_origin, callbackUri: body.callback_uri,
+		siteId, siteOrigin: body.site_origin, callbackUri: body.callback_uri,
 		codeChallenge: body.code_challenge, expiresAt,
 		approved: false, account: null, consumed: false,
 	});
 	return Response.json({
-		connection_id: connectionId, challenge,
+		protocol_version: 2, site_id: siteId, connection_id: connectionId, challenge,
 		verification_uri: `${WEBSITE}/account/connect?connection_id=${connectionId}`,
 		expires_in: expiresIn, expires_at: expiresAt, interval: 1,
 	});
@@ -121,16 +123,16 @@ async function websiteToken(requestBody) {
 	if (!tx.approved) return Response.json({ error: "authorization_pending", interval: 1 }, { status: 400 });
 	if (tx.consumed) return Response.json({ error: "already_redeemed" }, { status: 400 });
 	tx.consumed = true;
-	const token = await new SignJWT({ scope: "inventory:admin", site_id: tx.siteId }).setProtectedHeader({ alg: "ES256" }).setIssuer(WEBSITE).setAudience("inventory").setSubject(tx.account).setIssuedAt().setExpirationTime("10m").sign(keys.privateKey);
+	const token = await new SignJWT({ scope: "inventory:admin", site_id: tx.siteId }).setProtectedHeader({ alg: "ES256" }).setIssuer("https://accounts.dinkuskit.invalid").setAudience("inventory").setSubject(tx.account).setIssuedAt().setExpirationTime("5m").sign(keys.privateKey);
 	issuedTokens.set(tx.connectionId, true);
-	return Response.json({ access_token: token, token_type: "Bearer", expires_in: 600, site_id: tx.siteId });
+	return Response.json({ access_token: token, token_type: "Bearer", expires_in: 300, site_id: tx.siteId });
 }
 
 async function transport(url, init) {
 	const request = new Request(url, init);
 	const target = new URL(request.url);
 	transportEvents.push({ path: target.pathname, origin: target.hostname });
-	if (target.origin === "https://inventory.dinkuskit.invalid") {
+	if (target.origin === "https://inventory.dinkuskit.com") {
 		const response = await service.dispatchFetch(request.url, { method: request.method, headers: request.headers, body: request.method === "POST" ? await request.text() : undefined });
 		transportEvents.push({ path: target.pathname, status: response.status });
 		if (loseConnectResponse && target.pathname === "/v1/connect") { loseConnectResponse = false; throw new Error("Synthetic lost response after service commit"); }
@@ -192,6 +194,7 @@ const load = (override) => invoke({ type: "page_load", page: "/inventory" }, ove
 const action = (action_id, override) => invoke({ type: "block_action", action_id }, override);
 const submit = (action_id, values) => invoke({ type: "form_submit", action_id, values });
 async function reinstall() {
+	fixtureSiteId = crypto.randomUUID();
 	await runtime.db.deleteFrom("_plugin_storage").where("plugin_id", "=", manifest.id).execute();
 	await runtime.db.deleteFrom("options").where("name", "like", `plugin:${manifest.id}:%`).execute();
 }
@@ -292,7 +295,7 @@ async function automatedProof() {
 	const siteBOwner = ownerKey(SITE_B, "site-b");
 	owners.set(siteBOwner, "proof-account-two");
 	const siteBStart = websiteStart({
-		client_id: CLIENT, service: "inventory", site_id: "site-b", site_origin: SITE_B,
+		protocol_version: 2, client_id: CLIENT, service: "inventory", site_origin: SITE_B,
 		callback_uri: `${SITE_B}/_emdash/admin/plugins/dinkus-inventory/inventory`,
 		code_challenge: s256("site-b-verifier-that-is-long-enough-xx"), code_challenge_method: "S256",
 	});

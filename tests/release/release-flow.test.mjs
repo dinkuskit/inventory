@@ -354,13 +354,10 @@ test("release inventory follows the manifest publisher and all PDS pages, includ
   }
 });
 
-test("release inventory refuses this repository while its publisher is a placeholder", async () => {
-  const { publisher } = JSON.parse(await readFile(join(repositoryRoot, "emdash-plugin.jsonc"), "utf8"));
-  if (publisher.startsWith("did:")) return;
-  await assert.rejects(
-    fetchRegistryVersions(BETA_REGISTRY_SLUG, { root: repositoryRoot, fetchImpl: assert.fail }),
-    /requires a publisher DID/,
-  );
+test("Inventory declares the DinkusKit publisher and only the two plugin hosts", async () => {
+  const { publisher, allowedHosts } = JSON.parse(await readFile(join(repositoryRoot, "emdash-plugin.jsonc"), "utf8"));
+  assert.equal(publisher, "did:plc:ekk4pjmkh3k3ql2kfoex3qt4");
+  assert.deepEqual(allowedHosts, ["dinkuskit.com", "inventory.dinkuskit.com"]);
 });
 
 test("changeset parsing remains available before dependencies are installed", async () => {
@@ -385,6 +382,11 @@ test("release inventory reads JSONC publisher identity and rejects malformed syn
   try {
     const manifestPath = join(root, "emdash-plugin.jsonc");
     const fetchImpl = mockPdsFetch(jsonResponse({ records: [] }));
+    await writeFile(manifestPath, JSON.stringify({ publisher: "inventory.example.invalid" }));
+    await assert.rejects(
+      fetchRegistryVersions(BETA_REGISTRY_SLUG, { root, fetchImpl: assert.fail }),
+      /requires a publisher DID/,
+    );
     await writeFile(manifestPath, `{ // publisher identity\n "publisher": "${TEST_PUBLISHER}",\n}`);
     assert.deepEqual(await fetchRegistryVersions(BETA_REGISTRY_SLUG, { root, fetchImpl }), []);
     await writeFile(manifestPath, `{"publisher": "${TEST_PUBLISHER}", broken}`);

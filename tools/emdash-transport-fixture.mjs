@@ -17,18 +17,17 @@ const pluginDir = resolve(fixture, "build");
 for (const dir of ["service/src", "src", "bin"]) cpSync(resolve(root, dir), resolve(pluginDir, dir), { recursive: true });
 cpSync(resolve(root, "package.json"), resolve(pluginDir, "package.json"));
 const pluginSource = readFileSync(resolve(pluginDir, "src/plugin.ts"), "utf8");
-if (pluginSource.split('const SERVICE = "https://inventory.dinkuskit.invalid";').length !== 2) throw new Error("Service anchor differs");
-let variantSource = pluginSource.replace('const SERVICE = "https://inventory.dinkuskit.invalid";', 'const SERVICE = "https://dinkuskit.com";');
+if (pluginSource.split('const SERVICE = "https://inventory.dinkuskit.com";').length !== 2) throw new Error("Service anchor differs");
+let variantSource = pluginSource.replace('const SERVICE = "https://inventory.dinkuskit.com";', 'const SERVICE = "https://dinkuskit.com";');
 if (merchantConnect) {
-	for (const anchor of ['const WEBSITE = "https://accounts.dinkuskit.invalid";', 'assertVerificationUri(started.verification_uri, WEBSITE, started.connection_id);']) {
+	for (const anchor of ['const WEBSITE = "https://dinkuskit.com";', 'assertVerificationUri(started.verification_uri, WEBSITE, started.connection_id);']) {
 		if (pluginSource.split(anchor).length !== 2) throw new Error("Merchant variant anchor differs");
 	}
-	variantSource = variantSource.replace('const WEBSITE = "https://accounts.dinkuskit.invalid";', 'const WEBSITE = "https://dinkuskit.com";')
-		.replace('assertVerificationUri(started.verification_uri, WEBSITE, started.connection_id);', 'assertVerificationUri(started.verification_uri, "http://127.0.0.1:47632", started.connection_id);');
+	variantSource = variantSource.replace('assertVerificationUri(started.verification_uri, WEBSITE, started.connection_id);', 'assertVerificationUri(started.verification_uri, "http://127.0.0.1:47632", started.connection_id);');
 }
 writeFileSync(resolve(pluginDir, "src/plugin.ts"), variantSource);
 const manifest = JSON.parse(readFileSync(resolve(root, "emdash-plugin.jsonc"), "utf8"));
-manifest.allowedHosts = merchantConnect ? ["dinkuskit.com"] : ["dinkuskit.com", "accounts.dinkuskit.invalid"];
+manifest.allowedHosts = ["dinkuskit.com"];
 writeFileSync(resolve(pluginDir, "emdash-plugin.jsonc"), JSON.stringify(manifest, null, 2));
 function run(label, cmd, args, cwd) {
 	const result = spawnSync(cmd, args, { cwd, encoding: "utf8", timeout: 180000 });

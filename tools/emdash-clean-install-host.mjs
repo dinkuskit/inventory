@@ -100,9 +100,9 @@ export async function startCleanInstallHost({ siteDir, repoRoot, proofTransport 
 	const syntheticTransport = async (input, init) => {
 		const req = new Request(input, init);
 		const target = new URL(req.url);
-		if (target.origin === (proofTransport ? "https://dinkuskit.com" : "https://inventory.dinkuskit.invalid")) {
+		if (target.origin === (proofTransport ? "https://dinkuskit.com" : "https://inventory.dinkuskit.com")) {
 			const body = req.method === "POST" ? await req.text() : undefined;
-			const serviceUrl = proofTransport ? `https://inventory.dinkuskit.invalid${target.pathname}${target.search}` : req.url;
+			const serviceUrl = `https://inventory.dinkuskit.invalid${target.pathname}${target.search}`;
 			const res = await mf.dispatchFetch(serviceUrl, { method: req.method, headers: req.headers, body });
 			if (proofTransport) console.log(`PROOF_SERVICE ${JSON.stringify({ path: target.pathname, method: req.method, ...(merchantConnect ? {} : { siteBindingMatches: req.headers.get("X-Inventory-Site") === principal.siteId }), status: res.status })}`);
 			if (merchantConnect && res.ok && ["/v1/status", "/v1/connect"].includes(target.pathname)) {
@@ -120,6 +120,7 @@ export async function startCleanInstallHost({ siteDir, repoRoot, proofTransport 
 			}
 			return res;
 		}
+		if (target.origin === "https://dinkuskit.com" || target.origin === "https://inventory.dinkuskit.com") throw new Error("Unexpected external proof request");
 		return originalFetch(input, init);
 	};
 	if (proofTransport) {
@@ -158,6 +159,8 @@ export async function startCleanInstallHost({ siteDir, repoRoot, proofTransport 
 		const origin = `http://127.0.0.1:${listenPort}`;
 		const session = {
 			phase: "token",
+			protocolVersion: 2,
+			siteId: principal.siteId,
 			token: serviceToken,
 			expiresAt: Date.now() + 86_400_000,
 		};
