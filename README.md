@@ -32,6 +32,17 @@ remain below.
 | `tools/`, `bin/`, `scripts/` | Local proof hosts, verification commands and repository checks. |
 | `docs/` | Product contracts, implementation notes and [releasing](docs/RELEASING.md). |
 
+## Portable admin preview (#108)
+
+The [admin integration guide](docs/implementation/portable-admin.md) covers the
+optional React `@dinkuskit/inventory/admin-ui` grid and drawer and the React-free
+`@dinkuskit/inventory/admin-contract` client and shopper labels. These are
+built package subpaths for host integrations, not a new plugin install type,
+and they never enter the Registry bundle. The Registry plugin keeps its Block
+Kit views. The grid, inline counts, display editor, linked reverts and archive
+controls are not embedded in those views; #108 tracks host integration and
+follow-up warehouse screens.
+
 ## Install type
 
 See [what ships and where it runs](https://dinkuskit.com/docs/developers/contribute#what-ships-and-where-it-runs)

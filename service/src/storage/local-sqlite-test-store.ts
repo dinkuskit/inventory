@@ -14,6 +14,7 @@ import type {
 } from "../domain/location-registry.ts";
 import type { InventoryStockReceiptV2 } from "../domain/inventory-read.ts";
 import { managedSkuUnit, type ManagedSkuRecord } from "../features/managed-sku/index.ts";
+import { sqliteSkuAdmin, visibleBalance } from "./sqlite-sku-admin.ts";
 import { managedSkuTable, widenManagedSkuUnits } from "./managed-sku-schema.ts";
 import type {
 	ReadStockTransferInput,
@@ -177,7 +178,7 @@ function storedStockTransferListRowFrom(row: DatabaseRow, snapshotUpdatedAt: str
 }
 
 function managedSkuFrom(row: DatabaseRow | undefined): ManagedSkuRecord | null {
-	if (row === undefined) {
+	if (row === undefined || row.sku === null) {
 		return null;
 	}
 	return {
@@ -408,7 +409,7 @@ class SqliteInventoryTransaction implements InventoryTransaction {
 				        outgoing_transfer_committed_value, expected_value,
 				        in_transit_value, unit
 				 FROM inventory_balances
-				 WHERE pool_id = ? AND location_id = ?
+				 WHERE pool_id = ? AND location_id = ? AND ${visibleBalance}
 				   AND (
 				     on_hand_value <> '0' OR reserved_value <> '0' OR
 				     outgoing_transfer_committed_value <> '0' OR
@@ -732,7 +733,16 @@ class SqliteInventoryTransaction implements InventoryTransaction {
 			);
 	}
 
+	get admin() {
+		return sqliteSkuAdmin(this.#poolId, (sql, ...params) => this.#database.prepare(sql).all(...params));
+	}
+
 	commitManagedSku(input: ManagedSkuCommit): void {
+		this.insertManagedSku(input);
+		this.storeCommandResult(input);
+	}
+
+	insertManagedSku(input: Pick<ManagedSkuCommit, "sku">): void {
 		if (input.sku.poolId !== this.#poolId) {
 			throw new Error("A transaction cannot cross inventory pools.");
 		}
@@ -753,7 +763,6 @@ class SqliteInventoryTransaction implements InventoryTransaction {
 				input.sku.registeredAt,
 				JSON.stringify(input.sku.registeredBy),
 			);
-		this.storeCommandResult(input);
 	}
 
 	commitStockTransfer(input: StockTransferCommit): void {
@@ -1176,7 +1185,7 @@ export class LocalSqliteTestInventoryStore implements InventoryStore {
 				        unit, version,
 				        has_stock_history
 				 FROM inventory_balances
-				 WHERE pool_id = ? AND location_id = ? AND sku_id = ?`,
+				 WHERE pool_id = ? AND location_id = ? AND sku_id = ? AND ${visibleBalance}`,
 			)
 			.get(key.poolId, key.locationId, key.skuId) as
 			| DatabaseRow
@@ -1207,7 +1216,7 @@ export class LocalSqliteTestInventoryStore implements InventoryStore {
 				`SELECT pool_id, inventory_sku_id, sku, display_name, unit,
 				        version, registered_at, registered_by_json
 				 FROM inventory_skus
-				 WHERE pool_id = ?
+				 WHERE pool_id = ? AND sku IS NOT NULL
 				 ORDER BY sku, inventory_sku_id`,
 			)
 			.all(query.poolId)
