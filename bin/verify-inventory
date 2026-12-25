@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { performance } from "node:perf_hooks";
 import { resolve } from "node:path";
@@ -25,7 +25,6 @@ const scopes = {
 		[npm, ["run", "test:handoff"]],
 		[npm, ["--prefix", "service", "run", "build"]],
 		[npm, ["run", "bundle:plugin"]],
-		[npm, ["pack", "--dry-run"]],
 	],
 };
 
@@ -49,6 +48,19 @@ for (const [program, arguments_] of scopes[scope]) {
 			`verify-inventory ${scope} failed after ${((performance.now() - started) / 1000).toFixed(2)}s`,
 		);
 		process.exit(result.status ?? 1);
+	}
+}
+
+if (scope === "full") {
+	// The release workflow parses stdout with prepack enabled. Build logs must stay on stderr.
+	const output = execFileSync(npm, ["pack", "--dry-run", "--json"], {
+		cwd: root,
+		encoding: "utf8",
+		stdio: ["ignore", "pipe", "inherit"],
+	});
+	const packed = JSON.parse(output);
+	if (!Array.isArray(packed) || packed.length !== 1 || !packed[0]?.filename?.endsWith(".tgz")) {
+		throw new Error("Expected npm pack --json to report one tarball");
 	}
 }
 
