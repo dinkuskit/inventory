@@ -265,9 +265,9 @@ is still no Registry listing or published npm package. An unpublished
 `dinkus-inventory` CLI scaffold calls the hosted API; what it covers is listed
 under "Implementation status" in [docs/CLI-SPEC.md](docs/CLI-SPEC.md).
 
-The package manifest is prepared for publication but stays at `0.0.0`, and the
-plugin's service hosts and publisher are reserved `.invalid` placeholders. The
-Registry release tooling refuses to prepare a bundle until the owner replaces them.
+The package is at `0.0.0` and uses the DinkusKit publisher DID. The service and
+account hosts still use reserved `.invalid` names. Registry release preparation
+remains blocked until both hosts are configured.
 [docs/RELEASING.md](docs/RELEASING.md) lists that setup and the release steps.
 
 Development is pinned to exact `emdash@1.8.0` with a lockfile. This is the

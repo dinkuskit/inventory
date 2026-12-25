@@ -2,7 +2,7 @@
 	"$schema": "./node_modules/@emdash-cms/plugin-cli/schemas/emdash-plugin.schema.json",
 	"slug": "dinkus-inventory",
 	"license": "MIT",
-	"publisher": "inventory.example.invalid",
+	"publisher": "did:plc:ekk4pjmkh3k3ql2kfoex3qt4",
 	"name": "DinkusKit Inventory",
 	"description": "Connect and administer your DinkusKit Inventory operation inside EmDash.",
 	"author": { "name": "DinkusKit" },

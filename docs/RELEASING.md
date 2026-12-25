@@ -7,9 +7,8 @@ EmDash plugin Registry, so every release is proven in a real EmDash beta store
 before a stable one. Betas and stable releases come from a `release/X.Y.Z`
 branch, so `main` never waits for a beta.
 
-**Nothing has been released yet.** The package is at `0.0.0`, and the owner
-setup below is not done. Until it is, the release tooling refuses to prepare a
-bundle.
+The package starts at `0.0.0`. Release preparation rejects placeholder
+identities. Verify the owner setup below before cutting the first beta.
 
 Only the plugin at the repository root is released this way. The hosted service
 under `service/` is deployed separately, by hand, on the owner's explicit
@@ -63,15 +62,14 @@ No npm token or Registry password is stored in this repository.
 
 ## One-time setup (owner)
 
-None of this is done by the repository. Do it in this order.
+Check these prerequisites in order.
 
 1. **Hosted endpoints.** `emdash-plugin.jsonc` (`allowedHosts`) and
    `src/plugin.ts` use reserved `.invalid` hosts. Replace both with the real
    service and account hosts once those are live.
-2. **Publisher.** Replace `inventory.example.invalid` in `emdash-plugin.jsonc`
-   with the publisher's DID. `prepare-emdash-release.mjs` refuses to run while
-   the publisher or a host is a placeholder, and Cut beta needs a DID to read
-   existing betas.
+2. **Publisher.** The manifest uses the DinkusKit publisher DID
+   `did:plc:ekk4pjmkh3k3ql2kfoex3qt4`. Use that identity for both Registry
+   profiles. Cut beta reads existing releases from this publisher.
 3. **npm.** Configure a trusted publisher for `@dinkuskit/inventory`: GitHub
    organization `dinkuskit`, repository `inventory`, workflow `release.yml`.
    npm configures this on an existing package, so the name may need one manual
