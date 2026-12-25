@@ -4,6 +4,20 @@
   "description": "The inventory ledger for EmDash sites",
   "type": "module",
   "private": true,
+  "exports": {
+    ".": "./src/index.ts",
+    "./admin-contract": "./src/admin-contract/index.ts",
+    "./admin-ui": "./src/admin-ui/index.tsx",
+    "./admin-ui/inventory-admin.css": "./src/admin-ui/inventory-admin.css"
+  },
+  "peerDependencies": {
+    "react": ">=18"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
+  },
   "bin": {
     "dinkus-inventory": "./bin/dinkus-inventory.mjs"
   },
@@ -16,7 +30,9 @@
     "node": ">=24.15.0 <25"
   },
   "scripts": {
-    "test": "npm run test:node && npm run test:cloudflare",
+    "test": "npm run test:node && npm run test:admin && npm run test:cloudflare",
+    "test:admin": "vitest run --config vitest.admin.config.ts",
+    "typecheck:admin": "tsc --project tsconfig.admin.json",
     "test:node": "node --experimental-sqlite --experimental-strip-types --test tests/workflows/*.test.mjs tests/opening-balance/*.test.mjs tests/locations/*.test.mjs tests/local-store/*.test.mjs tests/inventory/*.test.mjs tests/managed-sku/*.test.mjs tests/stock-adjustment/*.test.mjs tests/stock-transfer/*.test.mjs tests/stock-reservation/*.test.mjs tests/checkout-inventory/*.test.mjs tests/hosted-onboarding/*.test.mjs tests/store-connect/*.test.mjs tests/cli/*.test.mjs",
     "test:cloudflare": "vitest run --config vitest.config.ts",
     "typecheck:cloudflare": "tsc --project tsconfig.cloudflare.json",
@@ -46,7 +62,12 @@
     "@emdash-cms/blocks": "1.8.0",
     "@emdash-cms/plugin-cli": "0.13.9",
     "@emdash-cms/sandbox-workerd": "0.9.11",
+    "@types/react": "19.3.3",
     "emdash": "1.8.0",
+    "esbuild": "0.28.2",
+    "jsdom": "31.3.0",
+    "react": "19.2.8",
+    "react-dom": "19.2.8",
     "typescript": "7.0.2",
     "vitest": "4.1.11",
     "wrangler": "4.127.0"

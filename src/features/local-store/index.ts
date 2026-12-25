@@ -24,6 +24,8 @@ import {
 	type StockReservationResult,
 } from "../stock-reservation/index.ts";
 
+export { createInventoryAdmin, parseAdminInput } from "./admin.ts";
+
 type Context = Readonly<{ siteId: string; poolId: string }>;
 type Action = Readonly<{ context: Context }>;
 type Execution = Readonly<{ principal: CommandPrincipal }>;

@@ -11,6 +11,8 @@ const quick = [
 	[process.execPath, ["scripts/check-architecture.mjs"]],
 	[npm, ["run", "typecheck:cloudflare"]],
 	[npm, ["run", "typecheck:plugin"]],
+	[npm, ["run", "typecheck:admin"]],
+	[npm, ["run", "test:admin"]],
 	[npm, ["run", "test:node"]],
 ];
 const scopes = {

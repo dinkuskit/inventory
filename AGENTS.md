@@ -57,7 +57,9 @@ reports anything missing; read that report before running project scripts.
   surface through one generic standard-format sandboxed plugin with a real
   Block Kit GUI. The public plugin calls the Inventory service through
   authenticated, declared network routes; it is not a site-specific native
-  React fork.
+  React fork. The portable `admin-ui` subpath (#108) is a separate host
+  integration over `admin-contract`; keep it outside the Registry bundle,
+  with no runtime binding, host SDK or direct ledger dependency.
 - Dinkuskit Commerce owns the per-product `Manage stock?` choice and retains a
   narrow provider seam. Dinkuskit Inventory is the default and only first-party
   v1 provider, while advanced site settings may select one user-supplied
