@@ -4,7 +4,7 @@ import react from "@astrojs/react";
 import emdash from "emdash/astro";
 import { sqlite } from "emdash/db";
 import { local } from "emdash/astro";
-import inventoryPlugin from "@dinkuskit/emdash-inventory";
+import inventoryPlugin from "@dinkuskit/inventory";
 import { CLEAN_INSTALL_HOST_PORT } from "./emdash-clean-install-ports.mjs";
 
 // astro build evaluates this module once and bakes database.config.url into

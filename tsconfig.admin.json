@@ -8,7 +8,8 @@
     "jsx": "react-jsx",
     "noEmit": true,
     "skipLibCheck": true,
+    "lib": ["ES2023", "DOM"],
     "types": ["react"]
   },
-  "include": ["src/admin-contract", "src/admin-ui"]
+  "include": ["service/src/admin-contract", "src/admin-ui"]
 }

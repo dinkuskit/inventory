@@ -2,8 +2,16 @@
 
 The React grid and the sandboxed Registry plugin are separate clients, not
 separate inventory systems. The Registry plugin still renders Block Kit. The
-portable sources require a TypeScript/TSX-aware bundler and an optional React
-18+ peer. Server and shopper imports do not load React.
+npm package `@dinkuskit/inventory` publishes the two portable subpaths as built
+ES modules with declarations (`scripts/build-admin.mjs`); `admin-ui` needs an
+optional React 18+ peer. Server and shopper imports do not load React, and
+neither subpath enters the sandboxed Registry bundle.
+
+| Subpath | Source |
+| --- | --- |
+| `@dinkuskit/inventory/admin-contract` | `service/src/admin-contract/` |
+| `@dinkuskit/inventory/admin-ui` | `src/admin-ui/` |
+| `@dinkuskit/inventory/admin-ui/inventory-admin.css` | `src/admin-ui/inventory-admin.css` |
 
 ## Host integration
 
@@ -27,7 +35,8 @@ version conflict is terminal: review the current count before a new attempt.
 The optional `features` flags reserve purchase-order and multi-location views;
 neither screen is enabled in this slice.
 
-On the server, `createAdminHandler(authorize)` returns a Web Request handler.
+On the server, the ledger service entry (`service/src/index.ts`) exports
+`createAdminHandler(authorize)`, which returns a Web Request handler.
 The host must authenticate every request, require an administrator, enforce
 CSRF on writes and resolve the authorized pool **before** returning a client
 from `authorize`. Throw `InventoryError("UNAUTHENTICATED", ...)` or
@@ -77,5 +86,7 @@ Threshold zero suppresses low-count labels. `always` shows a positive count;
 `never` hides it. No mode prints the warehouse unit. Do not expose the admin
 state endpoint or receipt history to shoppers.
 
-Run `npm run test:admin`, `node --test tests/local-store/admin.test.mjs` and
-`npm run test:cloudflare -- tests/cloudflare/admin.test.mjs` for focused proof.
+Run `npm run test:admin` (builds the subpaths first),
+`node --experimental-sqlite --experimental-strip-types --test spec/local-store/admin.test.mjs`
+from `service/`, and `npm run test:cloudflare -- spec/cloudflare/admin.test.mjs`
+for focused proof.

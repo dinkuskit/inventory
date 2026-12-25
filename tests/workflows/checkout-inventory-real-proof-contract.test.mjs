@@ -14,12 +14,12 @@ test("real checkout-inventory proof stays local and uses actual storage", async 
 	const [packageJson, sqliteProof, concurrency, commerce, runner, map, wrangler] =
 		await Promise.all([
 			json("../../package.json"),
-			text("../../tools/checkout-inventory-local-sqlite-proof.mjs"),
-			text("../../tools/checkout-inventory-concurrency-proof.mjs"),
-			text("../../tools/checkout-inventory-commerce-port-proof.mjs"),
+			text("../../service/tools/checkout-inventory-local-sqlite-proof.mjs"),
+			text("../../service/tools/checkout-inventory-concurrency-proof.mjs"),
+			text("../../service/tools/checkout-inventory-commerce-port-proof.mjs"),
 			text("../../bin/prove-checkout-inventory-real"),
 			text("../../FEATURE_MAP.md"),
-			json("../../wrangler.checkout-inventory-proof.jsonc"),
+			json("../../service/wrangler.checkout-inventory-proof.jsonc"),
 		]);
 
 	assert.equal(

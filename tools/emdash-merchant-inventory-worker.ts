@@ -1,8 +1,8 @@
 /** Installed merchant test only. Trusts the actual Website public JWKS route;
  * never accepts the synthetic stock fixture signer or a supplied principal. */
 import { createLocalJWKSet, type JSONWebKeySet } from "jose";
-import { createAccountAuthenticator } from "../src/cloudflare/account-auth.ts";
-import { createHostedInventoryHandler, type HostedInventoryEnv, InventoryAccount, InventoryPool } from "../src/cloudflare/hosted-worker.ts";
+import { createAccountAuthenticator } from "../service/src/cloudflare/account-auth.ts";
+import { createHostedInventoryHandler, type HostedInventoryEnv, InventoryAccount, InventoryPool } from "../service/src/cloudflare/hosted-worker.ts";
 
 export { InventoryAccount, InventoryPool };
 type MerchantProofEnv = HostedInventoryEnv & { PROOF_MERCHANT_JWKS: Fetcher };

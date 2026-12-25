@@ -32,10 +32,10 @@ for (const [file, digest] of [["dist/server/entry.mjs", websiteEntryDigest], ["t
 
 const manifest = JSON.parse(await readFile(resolve(fixture, "variant-hashes.json"), "utf8"));
 const originalSite = resolve(fixture, "site");
-const tarName = "dinkuskit-emdash-inventory-0.0.0.tgz";
+const tarName = "dinkuskit-inventory-0.0.0.tgz";
 if (hash(await readFile(resolve(originalSite, tarName))) !== manifest.tarball) throw new Error("Installed merchant tarball differs");
 for (const [file, digest] of [["dist/plugin.mjs", manifest.code], ["dist/index.mjs", manifest.descriptor]]) {
-	if (hash(await readFile(resolve(originalSite, "node_modules/@dinkuskit/emdash-inventory", file))) !== digest) throw new Error("Installed plugin differs from recorded artifact");
+	if (hash(await readFile(resolve(originalSite, "node_modules/@dinkuskit/inventory", file))) !== digest) throw new Error("Installed plugin differs from recorded artifact");
 }
 const run = resolve(fixture, `joint-${Date.now()}`);
 const site = resolve(run, "site");

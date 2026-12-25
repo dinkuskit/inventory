@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { BLOCK_RESPONSE_LIMITS, validateBlockResponse } from "@emdash-cms/blocks/server";
-import plugin from "../../plugins/emdash-inventory/src/plugin.ts";
+import plugin from "../../src/plugin.ts";
 
 const ADMIN = "admin_test_1";
 const PAGE_LOAD = { type: "page_load", page: "/inventory" };

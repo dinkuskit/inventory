@@ -26,13 +26,13 @@ case "$proof_port" in
 esac
 
 start_runtime() {
-	npm exec -- wrangler dev \
+	service/node_modules/.bin/wrangler dev \
 		--local \
 		--persist-to "$proof_temp/cloudflare-state" \
 		--ip 127.0.0.1 \
 		--port "$proof_port" \
 		--log-level error \
-		-c wrangler.stock-adjustment-proof.jsonc \
+		-c service/wrangler.stock-adjustment-proof.jsonc \
 		</dev/null >"$proof_temp/wrangler.log" 2>&1 &
 	proof_pid=$!
 }
@@ -66,7 +66,7 @@ request_action() {
 	return 1
 }
 
-echo '$ wrangler dev --local --persist-to <temporary-cloudflare-state> -c wrangler.stock-adjustment-proof.jsonc'
+echo '$ wrangler dev --local --persist-to <temporary-cloudflare-state> -c service/wrangler.stock-adjustment-proof.jsonc'
 echo '$ curl --request POST --data {"action":"commit"} http://127.0.0.1:<temporary-port>/'
 start_runtime
 request_action commit "$proof_temp/commit.json"
@@ -83,7 +83,7 @@ start_runtime
 request_action replay "$proof_temp/replay.json"
 stop_runtime
 
-node tools/assert-stock-adjustment-real-proof.mjs \
+node service/tools/assert-stock-adjustment-real-proof.mjs \
 	"$proof_temp/commit.json" \
 	"$proof_temp/replay.json" \
 	"$state_file_count"

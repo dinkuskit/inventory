@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import plugin from "../../plugins/emdash-inventory/src/plugin.ts";
+import plugin from "../../src/plugin.ts";
 
 // Exact current-main OAuth device session persisted in connectionSession.
 const CURRENT_MAIN_DEVICE_SESSION = {

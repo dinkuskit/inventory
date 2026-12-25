@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import plugin from "../../plugins/emdash-inventory/src/plugin.ts";
+import plugin from "../../src/plugin.ts";
 
 const SERVICE = "https://inventory.dinkuskit.invalid";
 const ADMIN_A = "admin_test_1";

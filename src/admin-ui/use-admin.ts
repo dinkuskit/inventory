@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
 	InventoryError, type AdminCommand, type InventoryAdminClient, type InventoryRowDto,
-} from "../admin-contract/index.ts";
+} from "../../service/src/admin-contract/index.ts";
 
 function execute(client: InventoryAdminClient, command: AdminCommand) {
 	switch (command.action) {

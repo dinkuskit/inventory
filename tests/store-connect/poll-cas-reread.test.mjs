@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import plugin from "../../plugins/emdash-inventory/src/plugin.ts";
+import plugin from "../../src/plugin.ts";
 
 const WEBSITE = "https://accounts.dinkuskit.invalid";
 const CALLBACK = "https://shop.example.com/_emdash/admin/plugins/dinkus-inventory/inventory";

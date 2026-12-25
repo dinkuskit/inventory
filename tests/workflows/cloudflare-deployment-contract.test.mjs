@@ -7,7 +7,7 @@ async function json(path) {
 }
 
 test("declares one private SQLite Durable Object deployment without tenant configuration", async () => {
-	const config = await json("../../wrangler.jsonc");
+	const config = await json("../../service/wrangler.jsonc");
 
 	assert.equal(config.name, "dinkuskit-inventory");
 	assert.equal(config.main, "src/cloudflare/worker.ts");
@@ -34,7 +34,7 @@ test("declares one private SQLite Durable Object deployment without tenant confi
 });
 
 test("keeps the remote probe local-only and free of tenant defaults", async () => {
-	const config = await json("../../wrangler.probe.jsonc");
+	const config = await json("../../service/wrangler.probe.jsonc");
 	const serialized = JSON.stringify(config);
 
 	assert.equal(config.main, "tools/cloudflare-remote-probe.ts");
@@ -52,7 +52,7 @@ test("keeps the remote probe local-only and free of tenant defaults", async () =
 
 test("keeps Cloudflare runtime code out of the platform-neutral root API", async () => {
 	const rootApi = await readFile(
-		new URL("../../src/index.ts", import.meta.url),
+		new URL("../../service/src/index.ts", import.meta.url),
 		"utf8",
 	);
 	assert.doesNotMatch(rootApi, /cloudflare/iu);

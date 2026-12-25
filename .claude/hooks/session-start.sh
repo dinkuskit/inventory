@@ -16,8 +16,8 @@ report() {
   printf -- '- %s\n' "${status[@]}"
 }
 
-# Node: there is no .nvmrc; CI (.github/workflows/repo-contract.yml) pins it.
-want="v$(sed -n 's/^ *node-version: *//p' .github/workflows/repo-contract.yml | head -n 1 | tr -d "[:space:]\"'")"
+# Node: .nvmrc pins it, for CI too.
+want="v$(tr -d "[:space:]v" < .nvmrc)"
 nvm_bin="$HOME/.nvm/versions/node/$want/bin"
 if [ "$(node -v 2>/dev/null)" != "$want" ] && [ -x "$nvm_bin/node" ]; then
   export PATH="$nvm_bin:$PATH"
@@ -31,15 +31,15 @@ if [ "$have" != "$want" ]; then
 fi
 status+=("node $have (npm $(npm -v)), as pinned in CI")
 
-# Dependencies: npm ci from the lockfile, skipped when node_modules was already
-# installed from this exact lockfile with this Node.
+# Dependencies: npm ci from the root and service lockfiles, skipped when both
+# were already installed from these exact lockfiles with this Node.
 stamp_file=node_modules/.session-start-stamp
-stamp="$have $(sha256sum package-lock.json | cut -d' ' -f1)"
+stamp="$have $(cat package-lock.json service/package-lock.json | sha256sum | cut -d' ' -f1)"
 if [ -f "$stamp_file" ] && [ "$(cat "$stamp_file")" = "$stamp" ]; then
-  status+=("dependencies already match package-lock.json")
-elif npm ci --no-audit --no-fund >&2; then
+  status+=("dependencies already match both lockfiles")
+elif npm ci --no-audit --no-fund >&2 && npm --prefix service ci --no-audit --no-fund >&2; then
   printf '%s' "$stamp" > "$stamp_file"
-  status+=("dependencies installed with npm ci")
+  status+=("dependencies installed with npm ci in . and service/")
 else
   status+=("npm ci failed; see the hook output. Do not regenerate the lockfile to fix it.")
 fi

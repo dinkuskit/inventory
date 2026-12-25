@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { compareExactDecimal, subtractExactDecimal } from "../domain/exact-decimal.ts";
+import { compareExactDecimal, subtractExactDecimal } from "../../service/src/domain/exact-decimal.ts";
 import {
 	DEFAULT_UNIT, UNIT_OPTIONS, countDelta, quantity, shopperLabel, unitLabel,
 	type AdminCommand, type DisplaySettings, type InventoryAdminClient, type InventoryReceiptDto,
 	type InventoryRowDto, type Unit,
-} from "../admin-contract/index.ts";
+} from "../../service/src/admin-contract/index.ts";
 import type { Conflict, Send } from "./use-admin.ts";
 
 function DisplayFields({ value, change }: { value: DisplaySettings; change: (settings: DisplaySettings) => void }) {

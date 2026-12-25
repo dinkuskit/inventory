@@ -6,12 +6,12 @@ repo_root=$(dirname -- "$script_dir")
 cd "$repo_root"
 
 node --experimental-sqlite --experimental-strip-types \
-	--test tests/checkout-inventory/*.test.mjs
+	--test service/spec/checkout-inventory/*.test.mjs
 
-npx vitest run --config vitest.config.ts \
-	tests/cloudflare/checkout-inventory.test.mjs
+npm run test:cloudflare -- \
+	spec/cloudflare/checkout-inventory.test.mjs
 
 node --experimental-sqlite --experimental-strip-types \
-	tools/checkout-inventory-commerce-port-proof.mjs
+	service/tools/checkout-inventory-commerce-port-proof.mjs
 
 exec npm run typecheck:cloudflare

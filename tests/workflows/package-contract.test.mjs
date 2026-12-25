@@ -1,0 +1,82 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import test from "node:test";
+
+const root = resolve(import.meta.dirname, "../..");
+const json = (path) => JSON.parse(readFileSync(resolve(root, path), "utf8"));
+const pkg = json("package.json");
+const service = json("service/package.json");
+
+test("the root package is the public @dinkuskit/inventory plugin and CLI", () => {
+	assert.equal(pkg.name, "@dinkuskit/inventory");
+	assert.equal(pkg.private, undefined);
+	assert.deepEqual(pkg.publishConfig, { access: "public" });
+	assert.equal(pkg.license, "MIT");
+	assert.equal(pkg.repository.url, "git+https://github.com/dinkuskit/inventory.git");
+	assert.equal(pkg.exports["."].default, "./dist/index.mjs");
+	assert.equal(pkg.exports["./sandbox"], "./dist/plugin.mjs");
+	assert.equal(pkg.bin["dinkus-inventory"], "./bin/dinkus-inventory.mjs");
+	assert.equal(pkg.peerDependencies.emdash, pkg.devDependencies.emdash);
+	assert.equal(pkg.dependencies, undefined, "the bundled plugin and the CLI need nothing at run time");
+	assert.equal(json("emdash-plugin.jsonc").version, undefined, "package.json owns the version");
+});
+
+test("the packed tarball holds only the plugin, its manifest, the CLI and the portable admin subpaths", () => {
+	if (!existsSync(resolve(root, "dist/plugin.mjs")) || !existsSync(resolve(root, "dist/admin-ui.mjs"))) {
+		execFileSync("npm", ["run", "build"], { cwd: root, stdio: "pipe" });
+	}
+	const output = JSON.parse(
+		execFileSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], { cwd: root, encoding: "utf8" }),
+	);
+	const [tarball] = Array.isArray(output) ? output : Object.values(output);
+	assert.deepEqual(tarball.files.map(({ path }) => path).sort(), [
+		"LICENSE",
+		"README.md",
+		"bin/dinkus-inventory.mjs",
+		"dist/admin-contract.d.mts",
+		"dist/admin-contract.mjs",
+		"dist/admin-types/admin-contract/http.d.ts",
+		"dist/admin-types/admin-contract/index.d.ts",
+		"dist/admin-types/admin-ui/drawer.d.ts",
+		"dist/admin-types/admin-ui/index.d.ts",
+		"dist/admin-types/admin-ui/use-admin.d.ts",
+		"dist/admin-ui.d.mts",
+		"dist/admin-ui.mjs",
+		"dist/index.d.mts",
+		"dist/index.mjs",
+		"dist/inventory-admin.css",
+		"dist/manifest.json",
+		"dist/plugin.d.mts",
+		"dist/plugin.mjs",
+		"emdash-plugin.jsonc",
+		"package.json",
+		"src/cli/commands.mjs",
+		"src/cli/kernel.mjs",
+		"src/cli/pending-store.mjs",
+		"src/cli/spec.mjs",
+		"src/client/inventory-client.mjs",
+	]);
+});
+
+test("the portable admin subpaths are built files with an optional React peer", () => {
+	assert.deepEqual(pkg.exports["./admin-contract"], { types: "./dist/admin-contract.d.mts", default: "./dist/admin-contract.mjs" });
+	assert.deepEqual(pkg.exports["./admin-ui"], { types: "./dist/admin-ui.d.mts", default: "./dist/admin-ui.mjs" });
+	assert.equal(pkg.exports["./admin-ui/inventory-admin.css"], "./dist/inventory-admin.css");
+	assert.equal(pkg.peerDependencies.react, ">=18");
+	assert.deepEqual(pkg.peerDependenciesMeta, { react: { optional: true } });
+});
+
+test("the hosted service stays private and shares the plugin's dependency pins", () => {
+	assert.equal(service.name, "@dinkuskit/inventory-service");
+	assert.equal(service.private, true);
+	assert.deepEqual(service.engines, pkg.engines);
+	assert.equal(readFileSync(resolve(root, ".nvmrc"), "utf8").trim().split(".")[0], "24");
+	for (const name of ["jose", "zod", "typescript"]) {
+		const pin = service.dependencies[name] ?? service.devDependencies[name];
+		assert.equal(pkg.devDependencies[name], pin, `${name} differs between package.json and service/package.json`);
+		assert.equal(json("package-lock.json").packages[`node_modules/${name}`].version, pin);
+		assert.equal(json("service/package-lock.json").packages[`node_modules/${name}`].version, pin);
+	}
+});

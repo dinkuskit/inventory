@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { performance } from "node:perf_hooks";
 import { resolve } from "node:path";
 
@@ -10,10 +11,10 @@ const quick = [
 	[process.execPath, ["--test", "tests/workflows/repository-architecture.test.mjs"]],
 	[process.execPath, ["scripts/check-architecture.mjs"]],
 	[npm, ["run", "typecheck:cloudflare"]],
-	[npm, ["run", "typecheck:plugin"]],
+	[npm, ["run", "typecheck"]],
 	[npm, ["run", "typecheck:admin"]],
-	[npm, ["run", "test:admin"]],
-	[npm, ["run", "test:node"]],
+	[npm, ["test"]],
+	[npm, ["--prefix", "service", "run", "test:node"]],
 ];
 const scopes = {
 	quick,
@@ -21,13 +22,22 @@ const scopes = {
 		...quick,
 		[resolve(root, "bin/verify-cloudflare-storage"), []],
 		[npm, ["run", "test:hosted"]],
+		[npm, ["run", "test:handoff"]],
+		[npm, ["--prefix", "service", "run", "build"]],
 		[npm, ["run", "bundle:plugin"]],
+		[npm, ["pack", "--dry-run"]],
 	],
 };
 
 if (!(scope in scopes)) {
 	console.error("Usage: bin/verify-inventory [quick|full]");
 	process.exit(64);
+}
+
+for (const directory of [".", "service"]) {
+	if (existsSync(resolve(root, directory, "node_modules"))) continue;
+	console.error(`Dependencies are missing: run npm ci in ${directory === "." ? "the repository root" : `${directory}/`}.`);
+	process.exit(1);
 }
 
 const started = performance.now();

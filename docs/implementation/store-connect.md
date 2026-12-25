@@ -35,7 +35,7 @@ an active challenge.
 ## Reviewed website contract
 
 This repository does not own website routes. The published plugin handoff is
-this file plus the strict schemas in `src/features/store-connect/`. The website
+this file plus the strict schemas in `service/src/features/store-connect/`. The website
 owner has accepted `/api/store-connections`, `/api/store-connections/token`,
 public `store-proof` fetch, the fixed callback and authoritative epoch-ms
 `expires_at` as the v2 integration target. Token success contains the canonical

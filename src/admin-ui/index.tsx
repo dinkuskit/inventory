@@ -1,6 +1,6 @@
 import { useRef, useState, type FocusEvent } from "react";
-import { compareExactDecimal } from "../domain/exact-decimal.ts";
-import { countDelta, isLow, unitLabel, type InventoryAdminClient, type InventoryRowDto } from "../admin-contract/index.ts";
+import { compareExactDecimal } from "../../service/src/domain/exact-decimal.ts";
+import { countDelta, isLow, unitLabel, type InventoryAdminClient, type InventoryRowDto } from "../../service/src/admin-contract/index.ts";
 import { Drawer } from "./drawer.tsx";
 import { useAdmin, type Send } from "./use-admin.ts";
 

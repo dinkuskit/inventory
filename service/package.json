@@ -1,0 +1,37 @@
+{
+  "name": "@dinkuskit/inventory-service",
+  "version": "0.0.0",
+  "description": "The DinkusKit Inventory ledger and its hosted Cloudflare Workers",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=24.15.0 <25"
+  },
+  "license": "MIT",
+  "scripts": {
+    "test": "npm run test:node && npm run test:cloudflare && npm run test:hosted",
+    "test:node": "node --experimental-sqlite --experimental-strip-types --test spec/checkout-inventory/*.test.mjs spec/hosted-onboarding/*.test.mjs spec/inventory/*.test.mjs spec/local-store/*.test.mjs spec/locations/*.test.mjs spec/managed-sku/*.test.mjs spec/opening-balance/*.test.mjs spec/stock-adjustment/*.test.mjs spec/stock-reservation/*.test.mjs spec/stock-transfer/*.test.mjs spec/store-connect/*.test.mjs",
+    "test:cloudflare": "vitest run --config vitest.config.ts",
+    "test:hosted": "vitest run --config vitest.hosted.config.ts",
+    "test:handoff": "vitest run --config vitest.handoff.config.ts",
+    "typecheck": "tsc --noEmit --pretty false",
+    "build": "wrangler deploy --dry-run --outdir dist/private && wrangler deploy --dry-run --config wrangler.hosted.jsonc --outdir dist/hosted"
+  },
+  "dependencies": {
+    "jose": "6.2.12",
+    "zod": "4.5.4"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "1.1.1",
+    "@cloudflare/workers-types": "5.20260828.1",
+    "typescript": "7.0.2",
+    "vitest": "4.1.11",
+    "wrangler": "4.127.0"
+  },
+  "overrides": {
+    "vite": {
+      ".": "8.2.2",
+      "rolldown": "1.2.6"
+    }
+  }
+}

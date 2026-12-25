@@ -1,9 +1,9 @@
 /** Local component proof only: identity registration, never a seeded balance. */
 import { createLocalJWKSet, type JSONWebKeySet } from 'jose';
-import { InventoryPool as CanonicalPool, InventoryAccount, createHostedInventoryHandler, type HostedInventoryEnv } from '../src/cloudflare/hosted-worker.ts';
-import { createAccountAuthenticator } from '../src/cloudflare/account-auth.ts';
-import { createCloudflareSqliteInventoryStore } from '../src/storage/cloudflare-sqlite-inventory-store.ts';
-import { createRegisterManagedSku } from '../src/features/managed-sku/index.ts';
+import { InventoryPool as CanonicalPool, InventoryAccount, createHostedInventoryHandler, type HostedInventoryEnv } from '../service/src/cloudflare/hosted-worker.ts';
+import { createAccountAuthenticator } from '../service/src/cloudflare/account-auth.ts';
+import { createCloudflareSqliteInventoryStore } from '../service/src/storage/cloudflare-sqlite-inventory-store.ts';
+import { createRegisterManagedSku } from '../service/src/features/managed-sku/index.ts';
 export { InventoryAccount };
 export class InventoryPool extends CanonicalPool {
  async registerSyntheticIdentity(poolId: string, siteId: string, skuId: string) {

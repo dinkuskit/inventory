@@ -9,7 +9,7 @@ deployment.
 
 ## Stock units
 
-`MANAGED_SKU_UNITS` in `src/features/managed-sku/domain.ts` lists the only
+`MANAGED_SKU_UNITS` in `service/src/features/managed-sku/domain.ts` lists the only
 accepted identifiers. They are case-sensitive and have no aliases.
 
 | Identifier | Unit |
@@ -61,7 +61,7 @@ convertInboundPackQuantity({
 ```
 
 The import path is relative to a file in a directory such as
-`tests/local-store/`. These examples match `tests/local-store/local-store.test.mjs`:
+`service/spec/local-store/`. These examples match `service/spec/local-store/local-store.test.mjs`:
 
 | Received | Stock units per purchase unit | Result |
 | --- | --- | --- |
@@ -90,7 +90,7 @@ that object's own SQLite storage:
 import { createLocalSingleStoreInventory } from "../features/local-store/index.ts";
 import { createCloudflareSqliteInventoryStore } from "../storage/cloudflare-sqlite-inventory-store.ts";
 
-// In a Durable Object class under src/cloudflare/, after its constructor has run
+// In a Durable Object class under service/src/cloudflare/, after its constructor has run
 // initializeCloudflareInventorySchema(ctx.storage). siteId and poolId come from
 // trusted configuration.
 const store = createCloudflareSqliteInventoryStore({ storage: this.ctx.storage, poolId });
@@ -124,22 +124,25 @@ are preserved.
 ## Verify locally
 
 Use the Node version required by `package.json`, then run from the repository
-root:
+root. The ledger and its test tools are in `service/`, which has its own
+lockfile:
 
 ```bash
 npm ci
+npm --prefix service ci
 
 # Units, pack conversion and the full stock flow, on the local SQLite test store
-node --experimental-sqlite --experimental-strip-types --test tests/local-store/*.test.mjs
+node --experimental-sqlite --experimental-strip-types --test service/spec/local-store/*.test.mjs
 
 # The adapter inside a real Durable Object in the local workerd runtime
-npm exec -- vitest run --config vitest.config.ts tests/cloudflare/local-store.test.mjs
+npm run test:cloudflare -- spec/cloudflare/local-store.test.mjs
 ```
 
 Neither test command needs a Cloudflare account. For the whole repository:
 
 - `bin/verify-inventory quick` runs architecture checks, type checks and the Node
   tests. It does not run the Durable Object tests.
-- `npm test` runs the Node tests and the Durable Object tests.
+- `npm run test:service` runs the service's Node, Durable Object and hosted
+  runtime tests. `npm test` runs only the plugin, CLI and workflow tests.
 - `bin/verify-inventory full` adds the Durable Object tests, a deployment dry
   run, the hosted runtime tests and the plugin bundle to `quick`.

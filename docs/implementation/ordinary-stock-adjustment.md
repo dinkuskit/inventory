@@ -20,12 +20,12 @@ publication, or a production database mutation.
 The feature lives behind:
 
 ```text
-src/features/stock-adjustment/index.ts
+service/src/features/stock-adjustment/index.ts
 ```
 
 Files outside the feature import only that entry. The feature depends on the
-shared command/quantity/principal types in `src/domain/opening-balance.ts` and
-the platform-neutral storage port in `src/storage/inventory-store.ts`.
+shared command/quantity/principal types in `service/src/domain/opening-balance.ts` and
+the platform-neutral storage port in `service/src/storage/inventory-store.ts`.
 
 ## Command contract
 

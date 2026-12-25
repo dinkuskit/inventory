@@ -7,7 +7,7 @@ import { promisify } from "node:util";
 import test from "node:test";
 
 const execute = promisify(execFile);
-const proof = new URL("../../tools/aggregate-stock-read-local-sqlite-proof.mjs", import.meta.url);
+const proof = new URL("../../service/tools/aggregate-stock-read-local-sqlite-proof.mjs", import.meta.url);
 
 function runProof(filePath) {
 	return execute(process.execPath, [
