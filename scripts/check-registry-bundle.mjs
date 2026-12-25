@@ -16,6 +16,9 @@ const artifact = await bundlePlugin({ dir: resolve("."), outDir: resolve(directo
 execFileSync("tar", ["-xf", artifact.tarballPath, "-C", extracted]);
 const backend = await readFile(resolve(extracted, "backend.js"));
 const manifest = JSON.parse(await readFile(resolve(extracted, "manifest.json"), "utf8"));
+// The portable React admin subpaths (#108) ship beside the plugin, never inside its sandbox.
+const leaked = ["react/jsx-runtime", "react-dom", "InventoryAdminApp", "createHttpAdminClient", "dk-inv"].filter(marker => backend.includes(marker));
+if (leaked.length) throw new Error(`the Registry backend must not bundle the portable admin: ${leaked.join(", ")}`);
 if (manifest.id !== "dinkus-inventory") throw new Error(`unexpected plugin id ${manifest.id}`);
 // The one public route is the store-proof receipt DinkusKit.com reads during Connect.
 if (manifest.routes.some(route => route.public && route.name !== "store-proof")) throw new Error("the Inventory plugin's only public route is store-proof");

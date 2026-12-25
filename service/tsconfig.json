@@ -11,6 +11,7 @@
 	},
 	"include": [
 		"src/cloudflare/**/*.ts",
+		"src/admin-handler.ts",
 		"src/features/local-store/index.ts",
 		"src/storage/cloudflare-sqlite-inventory-store.ts",
 		"tools/cloudflare-remote-probe.ts",

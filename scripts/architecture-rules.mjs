@@ -34,6 +34,10 @@ const FEATURE_SHARED_DEPENDENCIES = new Map([
 	[
 		"local-store",
 		new Set([
+			"service/src/admin-contract/index.ts",
+			"service/src/domain/exact-decimal.ts",
+			"service/src/domain/sku-admin.ts",
+			"service/src/application/set-opening-balance.ts",
 			"service/src/application/location-registry.ts",
 			"service/src/application/preview-confirm-opening-balance.ts",
 			"service/src/application/read-inventory.ts",

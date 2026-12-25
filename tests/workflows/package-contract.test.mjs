@@ -23,8 +23,8 @@ test("the root package is the public @dinkuskit/inventory plugin and CLI", () =>
 	assert.equal(json("emdash-plugin.jsonc").version, undefined, "package.json owns the version");
 });
 
-test("the packed tarball holds only the plugin, its manifest and the CLI", () => {
-	if (!existsSync(resolve(root, "dist/plugin.mjs"))) {
+test("the packed tarball holds only the plugin, its manifest, the CLI and the portable admin subpaths", () => {
+	if (!existsSync(resolve(root, "dist/plugin.mjs")) || !existsSync(resolve(root, "dist/admin-ui.mjs"))) {
 		execFileSync("npm", ["run", "build"], { cwd: root, stdio: "pipe" });
 	}
 	const output = JSON.parse(
@@ -35,8 +35,18 @@ test("the packed tarball holds only the plugin, its manifest and the CLI", () =>
 		"LICENSE",
 		"README.md",
 		"bin/dinkus-inventory.mjs",
+		"dist/admin-contract.d.mts",
+		"dist/admin-contract.mjs",
+		"dist/admin-types/admin-contract/http.d.ts",
+		"dist/admin-types/admin-contract/index.d.ts",
+		"dist/admin-types/admin-ui/drawer.d.ts",
+		"dist/admin-types/admin-ui/index.d.ts",
+		"dist/admin-types/admin-ui/use-admin.d.ts",
+		"dist/admin-ui.d.mts",
+		"dist/admin-ui.mjs",
 		"dist/index.d.mts",
 		"dist/index.mjs",
+		"dist/inventory-admin.css",
 		"dist/manifest.json",
 		"dist/plugin.d.mts",
 		"dist/plugin.mjs",
@@ -48,6 +58,14 @@ test("the packed tarball holds only the plugin, its manifest and the CLI", () =>
 		"src/cli/spec.mjs",
 		"src/client/inventory-client.mjs",
 	]);
+});
+
+test("the portable admin subpaths are built files with an optional React peer", () => {
+	assert.deepEqual(pkg.exports["./admin-contract"], { types: "./dist/admin-contract.d.mts", default: "./dist/admin-contract.mjs" });
+	assert.deepEqual(pkg.exports["./admin-ui"], { types: "./dist/admin-ui.d.mts", default: "./dist/admin-ui.mjs" });
+	assert.equal(pkg.exports["./admin-ui/inventory-admin.css"], "./dist/inventory-admin.css");
+	assert.equal(pkg.peerDependencies.react, ">=18");
+	assert.deepEqual(pkg.peerDependenciesMeta, { react: { optional: true } });
 });
 
 test("the hosted service stays private and shares the plugin's dependency pins", () => {

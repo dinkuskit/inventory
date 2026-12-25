@@ -158,6 +158,7 @@ export type LocationCommandResult =
 	  }>;
 
 export type InventoryCommandResult =
+	| import("./sku-admin.ts").SkuAdminResult
 	| OpeningBalanceResult
 	| LocationCommandResult
 	| RegisterManagedSkuResult
@@ -166,6 +167,7 @@ export type InventoryCommandResult =
 	| StockReservationResult
 	| CheckoutInventoryResult;
 export type InventoryReceiptV2 =
+	| import("./sku-admin.ts").SkuAdminReceipt
 	| OpeningBalanceReceiptV2
 	| LocationReceiptV2
 	| StockAdjustmentReceiptV2

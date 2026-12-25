@@ -4,11 +4,11 @@
   "current_focus": {
     "cadence": "sequential",
     "confirmed": true,
-    "confirmed_at": "2026-12-24T03:48:48+00:00",
-    "domain": "local-single-store-beta-and-uom",
-    "started_at": "2026-12-24T03:48:48+00:00",
+    "confirmed_at": "2026-12-25T02:09:19+00:00",
+    "domain": "portable-inventory-admin-v1",
+    "started_at": "2026-12-25T02:09:19+00:00",
     "status": "confirmed",
-    "summary": "Maintainer approved dinkuskit/inventory#102 Beta Slice 1 (local single-store Pool DO adapter, multi-unit UoM each/g/kg/oz/lb/ml/fl_oz/l with optional inbound packConversion preview, return quarantine + structured lot reference) aligned with CHARTER.md."
+    "summary": "Owner-validated #108 first slice: implement portable admin, display helper, atomic stock corrections and safe untrack against the existing pool writer. Verify DOM, SQLite, Registry and full repository gates."
   },
   "decisions": [
     {
@@ -271,6 +271,57 @@
       "superseded_by": null,
       "updated_at": "2026-12-24T03:48:48+00:00",
       "verification_ref": null
+    },
+    {
+      "baseline_ref": null,
+      "candidate_refs": [],
+      "choice": "Option 4: portable React grid and drawer over a host-neutral v1 client alongside the Registry plugin. Explicit Unit default, count-only shopper labels, linked CAS reversals, off-sale returns and reservation-safe archival. PO and transfer views follow separately.",
+      "context_ref": "https://github.com/dinkuskit/inventory/issues/108",
+      "created_at": "2026-12-25T02:09:19+00:00",
+      "deferred_reason": null,
+      "delivery_ref": null,
+      "dependencies": [
+        "local-single-store-uom-beta-001"
+      ],
+      "domain": "portable-inventory-admin-v1",
+      "history": [
+        {
+          "at": "2026-12-25T02:09:19+00:00",
+          "choice": "Option 4: portable React grid and drawer over a host-neutral v1 client alongside the Registry plugin. Explicit Unit default, count-only shopper labels, linked CAS reversals, off-sale returns and reservation-safe archival. PO and transfer views follow separately.",
+          "from": "proposed",
+          "implementation_ref": null,
+          "note": "user accepted the scoped decision",
+          "to": "locked",
+          "verification_ref": null
+        },
+        {
+          "at": "2026-12-25T02:26:31+00:00",
+          "choice": "Option 4: portable React grid and drawer over a host-neutral v1 client alongside the Registry plugin. Explicit Unit default, count-only shopper labels, linked CAS reversals, off-sale returns and reservation-safe archival. PO and transfer views follow separately.",
+          "from": "locked",
+          "implementation_ref": null,
+          "note": "bounded implementation recorded",
+          "to": "implemented",
+          "verification_ref": null
+        },
+        {
+          "at": "2026-12-25T02:27:53+00:00",
+          "choice": "Option 4: portable React grid and drawer over a host-neutral v1 client alongside the Registry plugin. Explicit Unit default, count-only shopper labels, linked CAS reversals, off-sale returns and reservation-safe archival. PO and transfer views follow separately.",
+          "from": "implemented",
+          "implementation_ref": "files:src/admin-contract,src/admin-ui,src/features/local-store/admin.ts,src/storage/sqlite-sku-admin.ts,docs/implementation/portable-admin.md",
+          "note": "verification recorded in cumulative context",
+          "to": "verified",
+          "verification_ref": null
+        }
+      ],
+      "id": "portable-inventory-admin-001",
+      "implementation_ref": "files:src/admin-contract,src/admin-ui,src/features/local-store/admin.ts,src/storage/sqlite-sku-admin.ts,docs/implementation/portable-admin.md",
+      "question": "Which first admin slice is approved in dinkuskit/inventory#108?",
+      "rationale": "",
+      "review_ref": null,
+      "status": "verified",
+      "superseded_by": null,
+      "updated_at": "2026-12-25T02:27:53+00:00",
+      "verification_ref": ".grilltrack/proof/portable-admin-v1/PROOF.md"
     }
   ],
   "last_activation": {
@@ -285,5 +336,5 @@
   "status": "active",
   "title": "Inventory admin location move",
   "track_id": "gt-20261008134240-a94728",
-  "updated_at": "2026-12-24T03:48:48+00:00"
+  "updated_at": "2026-12-25T02:27:53+00:00"
 }

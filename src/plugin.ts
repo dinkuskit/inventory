@@ -332,7 +332,7 @@ function registrationForm(sku?: string, displayName?: string, unit = "each"): Bl
 		fields: [
 			{ ...textField("sku", "Visible Commerce SKU"), initial_value: sku },
 			{ ...textField("display_name", "Display name"), initial_value: displayName },
-			selectField("unit", "Stock unit", MANAGED_SKU_UNITS.map(value => ({ value, label: value })), unit),
+			selectField("unit", "Stock unit", MANAGED_SKU_UNITS.map(value => ({ value, label: value === "each" ? "Unit" : value })), unit),
 		],
 		submit: { label: "Register SKU for Inventory", action_id: "register_sku" },
 	};

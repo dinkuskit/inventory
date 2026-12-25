@@ -13,6 +13,15 @@
       "default": "./dist/index.mjs"
     },
     "./sandbox": "./dist/plugin.mjs",
+    "./admin-contract": {
+      "types": "./dist/admin-contract.d.mts",
+      "default": "./dist/admin-contract.mjs"
+    },
+    "./admin-ui": {
+      "types": "./dist/admin-ui.d.mts",
+      "default": "./dist/admin-ui.mjs"
+    },
+    "./admin-ui/inventory-admin.css": "./dist/inventory-admin.css",
     "./package.json": "./package.json"
   },
   "files": [
@@ -21,6 +30,12 @@
     "dist/plugin.mjs",
     "dist/plugin.d.mts",
     "dist/manifest.json",
+    "dist/admin-contract.mjs",
+    "dist/admin-contract.d.mts",
+    "dist/admin-ui.mjs",
+    "dist/admin-ui.d.mts",
+    "dist/inventory-admin.css",
+    "dist/admin-types",
     "emdash-plugin.jsonc",
     "bin/dinkus-inventory.mjs",
     "src/cli",
@@ -40,11 +55,14 @@
     "node": ">=24.15.0 <25"
   },
   "scripts": {
-    "build": "emdash-plugin validate && emdash-plugin build && node scripts/check-registry-bundle.mjs",
+    "build": "emdash-plugin validate && emdash-plugin build && node scripts/check-registry-bundle.mjs && npm run build:admin",
+    "build:admin": "node scripts/build-admin.mjs",
     "prepack": "npm run build",
     "typecheck": "tsc --noEmit",
-    "test": "npm run build && npm run test:node",
+    "typecheck:admin": "tsc --project tsconfig.admin.json",
+    "test": "npm run build && npm run test:node && npm run test:admin",
     "test:node": "node --experimental-sqlite --experimental-strip-types --test tests/*/*.test.mjs",
+    "test:admin": "npm run build:admin && vitest run --config vitest.admin.config.ts",
     "test:service": "npm --prefix service run test",
     "test:cloudflare": "npm --prefix service run test:cloudflare",
     "test:hosted": "npm --prefix service run test:hosted",
@@ -71,7 +89,13 @@
     "proof:stock-reservation:real": "bin/prove-stock-reservation-real"
   },
   "peerDependencies": {
-    "emdash": "1.8.0"
+    "emdash": "1.8.0",
+    "react": ">=18"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@changesets/changelog-github": "1.0.1",
@@ -79,12 +103,17 @@
     "@emdash-cms/blocks": "1.8.0",
     "@emdash-cms/plugin-cli": "0.13.9",
     "@emdash-cms/sandbox-workerd": "0.9.11",
+    "@types/react": "19.3.3",
     "emdash": "1.8.0",
     "esbuild": "0.28.2",
     "jose": "6.2.12",
+    "jsdom": "31.3.0",
     "jsonc-parser": "3.3.1",
     "miniflare": "5.20260826.0-alpha",
+    "react": "19.2.8",
+    "react-dom": "19.2.8",
     "typescript": "7.0.2",
+    "vitest": "4.1.11",
     "zod": "4.5.4"
   },
   "overrides": {

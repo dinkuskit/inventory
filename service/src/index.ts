@@ -399,6 +399,7 @@ export type {
 	StockReservationCommit,
 } from "./storage/inventory-store.ts";
 
-export { createLocalSingleStoreInventory } from "./features/local-store/index.ts";
+export { createAdminHandler } from "./admin-handler.ts";
+export { createInventoryAdmin, createLocalSingleStoreInventory } from "./features/local-store/index.ts";
 export * from "./features/hosted-onboarding/index.ts";
 export * from "./features/store-connect/index.ts";
