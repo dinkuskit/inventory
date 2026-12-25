@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import plugin from "../../src/plugin.ts";
 
-const WEBSITE = "https://accounts.dinkuskit.invalid";
+const WEBSITE = "https://dinkuskit.com";
 const CALLBACK = "https://shop.example.com/_emdash/admin/plugins/dinkus-inventory/inventory";
 const ADMIN_OLD = "sim-admin-1";
 const ADMIN_NEW = "sim-admin-2";

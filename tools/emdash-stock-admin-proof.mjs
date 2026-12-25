@@ -121,10 +121,10 @@ const manifest = JSON.parse(await readFile(resolve(root, "dist/manifest.json"), 
 const code = await readFile(resolve(root, "dist/plugin.mjs"), "utf8");
 // Explicit component-only authority variant. Standard host/DNS/SSRF checks
 // remain before the finite transport; production package bytes are unchanged.
-const authorityAnchor = "https://inventory.dinkuskit.invalid";
+const authorityAnchor = "https://inventory.dinkuskit.com";
 if (code.split(authorityAnchor).length !== 2) throw new Error("Proof authority anchor differs");
 const proofCode = code.replace(authorityAnchor, PROOF_SERVICE_ORIGIN);
-const proofManifest = { ...manifest, allowedHosts: manifest.allowedHosts.map(host => host === "inventory.dinkuskit.invalid" ? "dinkuskit.com" : host) };
+const proofManifest = { ...manifest, allowedHosts: [new URL(PROOF_SERVICE_ORIGIN).hostname] };
 const uninstallProofTransport = installInventoryProofTransport(transport);
 
 let runner;
@@ -267,7 +267,7 @@ try {
 	const settings = createSettingsAccess(optionsRepo, "dinkus-inventory", manifest.admin.settingsSchema);
 	await settings.set(
 		"connectionSession",
-		JSON.stringify({ phase: "token", token: serviceToken, expiresAt: Date.now() + 86400000 })
+		JSON.stringify({ phase: "token", protocolVersion: 2, siteId: principal.siteId, token: serviceToken, expiresAt: Date.now() + 86400000 })
 	);
 
 	// Configure plugin state in EmDash shared options KV store (EmDash 1.5+)
@@ -578,7 +578,7 @@ try {
 		registry_gate: {
 			status: "GATED_BY_DESIGN",
 			reason:
-				"Published Registry releases require ATProto lexicon validation (com.emdashcms.plugin.*) and publisher DID signing; invalid publisher remains gated by design. This dispatcher fixture proof verifies isolated component behaviors (Block Kit routes, CAS, retry idempotency) with partial runtime coverage, while actual local config-managed installation into a clean Astro site is verified separately.",
+				"This local fixture covers Block Kit routes, CAS and retry idempotency. Registry publication and hosted connectivity require separate verification.",
 		},
 	};
 

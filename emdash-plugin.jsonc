@@ -9,7 +9,7 @@
 	"security": { "url": "https://github.com/dinkuskit/inventory/security/advisories" },
 	"repo": "https://github.com/dinkuskit/inventory",
 	"capabilities": ["network:request"],
-	"allowedHosts": ["inventory.dinkuskit.invalid", "accounts.dinkuskit.invalid"],
+	"allowedHosts": ["dinkuskit.com", "inventory.dinkuskit.com"],
 	"admin": {
 		"pages": [{ "path": "/inventory", "label": "Inventory", "icon": "package" }],
 		"settingsSchema": { "connectionSession": { "type": "secret", "label": "Inventory session (managed automatically)" } }

@@ -37,7 +37,8 @@ function fixture({ first = "inventory", overrideStart = {}, exchangeError = null
 	const ctx = {
 		site: { url: origin }, url: path => origin + path, kv, settings,
 		http: { async fetch(url, init = {}) {
-			const path = new URL(url).pathname;
+			const { origin, pathname: path } = new URL(url);
+			assert.equal(origin, path.startsWith("/api/store-connections") ? "https://dinkuskit.com" : "https://inventory.dinkuskit.com");
 			const body = init.body ? JSON.parse(init.body) : null;
 			requests.push({ path, body, headers: new Headers(init.headers) });
 			if (path === "/api/store-connections") {
@@ -47,7 +48,7 @@ function fixture({ first = "inventory", overrideStart = {}, exchangeError = null
 				assert.equal(body.client_id, "dinkus-inventory-emdash");
 				return Response.json({ protocol_version: 2, site_id: canonicalId,
 					connection_id: "connection_independent", challenge: "challenge_independent",
-					verification_uri: "https://accounts.dinkuskit.invalid/account/connect?connection_id=connection_independent",
+					verification_uri: "https://dinkuskit.com/account/connect?connection_id=connection_independent",
 					expires_in: 600, expires_at: currentTime + 600000, interval: 5, ...overrideStart });
 			}
 			if (path === "/api/store-connections/token") {

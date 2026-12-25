@@ -260,14 +260,13 @@ keys as stable managed identities.
 Incompatible shapes fail closed without a partial upgrade. Workerd runtime
 tests prove those transitions, but this is not a deployment or live-database
 claim. Inventory mutations are not remotely exposed, no
-storefront traffic is bound, and no physical stock cutover has happened. There
-is still no Registry listing or published npm package. An unpublished
-`dinkus-inventory` CLI scaffold calls the hosted API; what it covers is listed
-under "Implementation status" in [docs/CLI-SPEC.md](docs/CLI-SPEC.md).
+storefront traffic is bound, and no physical stock cutover has happened.
+The `dinkus-inventory` CLI calls the hosted API. See "Implementation status"
+in [docs/CLI-SPEC.md](docs/CLI-SPEC.md) for its coverage.
 
-The package is at `0.0.0` and uses the DinkusKit publisher DID. The service and
-account hosts still use reserved `.invalid` names. Registry release preparation
-remains blocked until both hosts are configured.
+The initial npm package (`0.0.0`) reserves the name for trusted publishing.
+The plugin uses `dinkuskit.com` for accounts and `inventory.dinkuskit.com` for
+Inventory. Hosted Connect requires the service to be deployed at that address.
 [docs/RELEASING.md](docs/RELEASING.md) lists that setup and the release steps.
 
 Development is pinned to exact `emdash@1.8.0` with a lockfile. This is the
