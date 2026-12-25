@@ -129,16 +129,16 @@ jobs:
     concurrency:
       group: ${{ github.repository }}-clawsweeper-dispatch-${{ needs.bind.outputs.pr_number }}
       cancel-in-progress: true
-    permissions: {}
-    uses: dinkuskit/clawsweeper/.github/workflows/dinkuskit-native-canary.yml@b2dd2b5b3fe978645e954f8544612249e77e2891
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: dinkuskit/.github/.github/workflows/clawsweeper-relay.yml@4882f8c8e3d455e377c6dbbf4f9f252697d5ea23
     with:
-      target_repository: inventory
-      target_repository_id: '1307843786'
       pr_number: ${{ needs.bind.outputs.pr_number }}
       expected_base_sha: ${{ needs.bind.outputs.base_sha }}
       expected_head_sha: ${{ needs.bind.outputs.head_sha }}
       publish: ${{ needs.bind.outputs.publish == 'true' }}
       force_label_by: ${{ needs.bind.outputs.force_label_by }}
+      comment_id: ${{ github.event.comment.id }}
     secrets:
-      CLAWSWEEPER_DISPATCH_TOKEN: ${{ secrets.CLAWSWEEPER_DISPATCH_TOKEN }}
       CLAWSWEEPER_DO_QUEUE_SECRET: ${{ secrets.CLAWSWEEPER_DO_QUEUE_SECRET }}
