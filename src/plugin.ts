@@ -64,11 +64,6 @@ function buildPluginSchemas() {
 	const unit = z.enum(MANAGED_SKU_UNITS);
 	const qty = z.lazy(() => z.object({ value: z.string(), unit }));
 	const locationsSchema = z.lazy(() => z.object({ locations: z.array(z.object({ name: z.string(), locationId: id })) }));
-	const cmdContext = z.lazy(() => z.object({ siteId: z.string(), poolId: z.string(), locationId: z.string() }));
-	const cmdRefs = z.lazy(() => z._default(z.array(z.object({ kind: z.string(), id: z.string() })), []));
-	const cmdExpected = z.lazy(() => z.array(z.object({ skuId: z.string(), locationId: z.string(), version: z.string() })));
-	const cmdReason = z.lazy(() => z.object({ code: z.string(), note: z.string() }));
-	const cmdConfirm = z.lazy(() => z.object({ value: z.string(), expiresAt: z.string() }));
 	const receiptSchema = z.lazy(() => z.object({ receiptId: z.string(), committedAt: z.string() }));
 
 	const intentSchema = z.lazy(() => z.discriminatedUnion("type", [
@@ -269,42 +264,26 @@ function buildPluginSchemas() {
 
 	return {
 		id,
-		qty,
 		locationsSchema,
-		cmdContext,
-		cmdRefs,
-		cmdExpected,
-		cmdReason,
-		cmdConfirm,
-		receiptSchema,
 		intentSchema,
-		operationSchema,
 		statusSchema,
-		managedSkuIdentitySchema,
 		managedSkuSchema,
 		managedSkuListSchema,
-		previewEffectBalanceSchema,
-		adjustmentWarningSchema,
 		adjustmentPreviewSchema,
 		stockCommandSchema,
 		adjustmentIntentSchema,
-		openingEffectBalanceSchema,
 		openingPreviewSchema,
 		openingEligibilitySchema,
 		stockReadSchema,
 		unit,
 		openingCommandSchema,
-		openingProgressSchema,
 		openingIntentSchema,
 		registrationField,
 		registrationFields,
-		registrationBaseSchema,
-		registrationResultBaseSchema,
 		registrationResultSchema,
 		registrationIntentSchema,
 		canonicalStockAdjustmentResultSchema,
 		moveDraftSchema,
-		moveDataSchema,
 		locationMoveIntentSchema,
 		interactionSchema,
 		errorBodySchema,
