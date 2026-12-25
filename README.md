@@ -309,7 +309,7 @@ bin/verify-stock-reservation
 bin/verify-cloudflare-storage
 ```
 
-Part of [Dinkus](https://github.com/dinkuskit): blocks, Commerce, extensions,
-and templates for [EmDash](https://github.com/emdash-cms/emdash) sites.
+Part of [DinkusKit](https://github.com/dinkuskit): commerce plugins and store
+starter for [EmDash](https://github.com/emdash-cms/emdash) sites.
 
 Under construction, dogfooding in the open. MIT.
