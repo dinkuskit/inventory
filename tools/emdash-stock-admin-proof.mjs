@@ -111,14 +111,14 @@ async function transport(url, init) {
 }
 
 // 1. Inspect package and manifest
-const tarballPath = resolve(root, "plugins/emdash-inventory/dist/dinkus-inventory-0.0.0.tar.gz");
+const tarballPath = resolve(root, "dist/dinkus-inventory-0.0.0.tar.gz");
 const tarballBytes = await readFile(tarballPath);
 const tarballSha256 = createHash("sha256").update(tarballBytes).digest("hex");
 console.log(`Plugin tarball: ${tarballPath}`);
 console.log(`Tarball SHA-256: ${tarballSha256}`);
 
-const manifest = JSON.parse(await readFile(resolve(root, "plugins/emdash-inventory/dist/manifest.json"), "utf8"));
-const code = await readFile(resolve(root, "plugins/emdash-inventory/dist/plugin.mjs"), "utf8");
+const manifest = JSON.parse(await readFile(resolve(root, "dist/manifest.json"), "utf8"));
+const code = await readFile(resolve(root, "dist/plugin.mjs"), "utf8");
 // Explicit component-only authority variant. Standard host/DNS/SSRF checks
 // remain before the finite transport; production package bytes are unchanged.
 const authorityAnchor = "https://inventory.dinkuskit.invalid";
@@ -539,7 +539,7 @@ try {
 		emdash_version: emdashVersion,
 		sandbox_runner: `@emdash-cms/sandbox-workerd@${sandboxVersion}`,
 		tarball: {
-			path: "plugins/emdash-inventory/dist/dinkus-inventory-0.0.0.tar.gz",
+			path: "dist/dinkus-inventory-0.0.0.tar.gz",
 			sha256: tarballSha256,
 			bytes: tarballBytes.length,
 		},

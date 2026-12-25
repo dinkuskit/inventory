@@ -7,8 +7,8 @@ import {
 	createExecuteLocationCommand,
 	createRegisterManagedSku,
 	createSetOpeningBalance,
-} from "../src/index.ts";
-import { createLocalSqliteTestStore } from "../src/storage/local-sqlite-test-store.ts";
+} from "../service/src/index.ts";
+import { createLocalSqliteTestStore } from "../service/src/storage/local-sqlite-test-store.ts";
 
 const poolId = "pool_runtime_proof";
 const principal = Object.freeze({

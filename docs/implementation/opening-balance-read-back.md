@@ -30,12 +30,12 @@ deployment, publication, or production storage is added.
 
 | Module | Owns | Does not own |
 | --- | --- | --- |
-| `src/domain/inventory-read.ts` | Versioned read inputs/results and strict normalization | Persistence, authorization, SQL, UI |
-| `src/application/read-inventory.ts` | One balance read and one mutation-result lookup | Database layout, authentication, inferred context |
-| `src/domain/opening-balance.ts` | Versioned receipt and human/system principal shapes | EmDash session validation or name resolution |
-| `src/storage/inventory-store.ts` | Platform-neutral read ports for command and receipt identity | Query presentation or auth policy |
-| `src/storage/local-sqlite-test-store.ts` | Durable local test reads and disposable schema fence | Production durability or migration claims |
-| `src/index.ts` | Platform-neutral read, receipt, and command contracts | Local SQLite test adapter |
+| `service/src/domain/inventory-read.ts` | Versioned read inputs/results and strict normalization | Persistence, authorization, SQL, UI |
+| `service/src/application/read-inventory.ts` | One balance read and one mutation-result lookup | Database layout, authentication, inferred context |
+| `service/src/domain/opening-balance.ts` | Versioned receipt and human/system principal shapes | EmDash session validation or name resolution |
+| `service/src/storage/inventory-store.ts` | Platform-neutral read ports for command and receipt identity | Query presentation or auth policy |
+| `service/src/storage/local-sqlite-test-store.ts` | Durable local test reads and disposable schema fence | Production durability or migration claims |
+| `service/src/index.ts` | Platform-neutral read, receipt, and command contracts | Local SQLite test adapter |
 
 ## Public types and signatures
 

@@ -13,10 +13,10 @@ async function json(path) {
 test("real aggregate-stock proof stays local and exercises both durable runtimes", async () => {
 	const [packageJson, tsconfig, config, probe, sqliteProof, runner] = await Promise.all([
 		json("../../package.json"),
-		json("../../tsconfig.cloudflare.json"),
-		json("../../wrangler.aggregate-stock-proof.jsonc"),
-		text("../../tools/aggregate-stock-read-local-probe.ts"),
-		text("../../tools/aggregate-stock-read-local-sqlite-proof.mjs"),
+		json("../../service/tsconfig.json"),
+		json("../../service/wrangler.aggregate-stock-proof.jsonc"),
+		text("../../service/tools/aggregate-stock-read-local-probe.ts"),
+		text("../../service/tools/aggregate-stock-read-local-sqlite-proof.mjs"),
 		text("../../bin/prove-aggregate-stock-read-real"),
 	]);
 

@@ -4,8 +4,8 @@
 
 The inventory ledger for EmDash sites: tenant/site-scoped SKU and variant
 identity, explicit locations, immutable movement receipts, reservations, and
-operator-visible exceptions. Planned package: `@dinkuskit/inventory`, with a
-first-class `dinkus-inventory` CLI.
+operator-visible exceptions. Package: `@dinkuskit/inventory` (not yet
+published), with a first-class `dinkus-inventory` CLI.
 
 Dinkuskit Inventory is one product with one ledger. Its product contracts live
 in [docs/CHARTER.md](docs/CHARTER.md).
@@ -22,6 +22,16 @@ pool. This direction does not restart Inventory work, reopen the superseded
 WooCommerce/Katana bridge, or claim release readiness; current scope and status
 remain below.
 
+## Repository layout
+
+| Path | What it is |
+| --- | --- |
+| `/` | The EmDash plugin and the npm package `@dinkuskit/inventory`: `emdash-plugin.jsonc`, `src/plugin.ts`, and the `dinkus-inventory` CLI in `bin/dinkus-inventory.mjs`, `src/cli/` and `src/client/`. |
+| [`service/`](service/README.md) | The inventory ledger and the Cloudflare Workers that host it, with their own `package.json`, lockfile and tests. Never part of the npm package or the Registry bundle. |
+| `tests/` | Plugin, CLI, release and repository workflow tests. |
+| `tools/`, `bin/`, `scripts/` | Local proof hosts, verification commands and repository checks. |
+| `docs/` | Product contracts, implementation notes and [releasing](docs/RELEASING.md). |
+
 ## Install type
 
 See [what ships and where it runs](https://dinkuskit.com/docs/developers/contribute#what-ships-and-where-it-runs)
@@ -37,8 +47,8 @@ configuration or Astro routes) is a developer and test setup only. It may not
 offer features the Registry build lacks, except temporary gaps listed here with
 the work that closes them. The project owner set this rule on 2026-10-08.
 
-Inventory's plugin is the sandboxed Block Kit plugin in
-`plugins/emdash-inventory/`, backed by the hosted Inventory service. It is not
+Inventory's plugin is the sandboxed Block Kit plugin at the root of this
+repository, backed by the hosted Inventory service in `service/`. It is not
 yet installable or published; Status below says what remains. It has no native
 entry and no native-only features.
 
@@ -146,7 +156,7 @@ adjustment delta, never as a conversion rule inside the ledger.
 Record returns by explicit adjustment at a separate, non-fulfillment location
 with a reason and optional `{ kind: "lot", id }` reference. A refund does not
 mutate stock. All-location totals include quarantine; checkout never uses
-those totals. See `tests/cloudflare/local-store.test.mjs` for the full flow, and
+those totals. See `service/spec/cloudflare/local-store.test.mjs` for the full flow, and
 the [local pool guide](docs/implementation/local-pool-units.md) for units, pack
 conversion examples and local verification commands.
 
@@ -240,14 +250,17 @@ Incompatible shapes fail closed without a partial upgrade. Workerd runtime
 tests prove those transitions, but this is not a deployment or live-database
 claim. Inventory mutations are not remotely exposed, no
 storefront traffic is bound, and no physical stock cutover has happened. There
-is still no installable plugin or published npm package. An unpublished
+is still no Registry listing or published npm package. An unpublished
 `dinkus-inventory` CLI scaffold calls the hosted API; what it covers is listed
-under "Implementation status" in [docs/CLI-SPEC.md](docs/CLI-SPEC.md). The
-package manifest remains private at `0.0.0` to prevent accidental publication.
+under "Implementation status" in [docs/CLI-SPEC.md](docs/CLI-SPEC.md).
 
-Scaffold development is pinned to exact `emdash@0.41.0` with a lockfile. This
-is the implementation target for the first standard-format plugin fixture, not
-a claim that the unimplemented plugin already has a proven runtime or minimum
+The package manifest is prepared for publication but stays at `0.0.0`, and the
+plugin's service hosts and publisher are reserved `.invalid` placeholders. The
+Registry release tooling refuses to prepare a bundle until the owner replaces them.
+[docs/RELEASING.md](docs/RELEASING.md) lists that setup and the release steps.
+
+Development is pinned to exact `emdash@1.8.0` with a lockfile. This is the
+version the plugin is built and tested against, not a claim about the minimum
 compatible version.
 
 The locked development toolchain requires Node `>=24.15.0 <25` (CI pins 24.22.0). Its dependency tree
@@ -259,8 +272,10 @@ repository adds no lifecycle approval or bypass. Accepting this
 development-only supply-chain boundary remains an explicit maintainer decision
 at merge.
 
+The root and `service/` have separate lockfiles. Run `npm ci` in both before
+the commands below, which all run from the root.
+
 ```bash
-npm ci
 npm test
 npm ls emdash --depth=0
 bin/verify-inventory quick
@@ -269,7 +284,8 @@ bin/verify-inventory full
 
 The canonical verifier enforces [FEATURE_MAP.md](FEATURE_MAP.md), feature
 entries, import boundaries, platform-neutral behavior, the Cloudflare workerd
-runtime, and deployment dry-run. Focused diagnostics remain available:
+runtime, deployment dry-runs of both Workers, the plugin bundle, and the npm
+package contents. Focused diagnostics remain available:
 
 ```bash
 bin/verify-opening-balance

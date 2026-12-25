@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { expect, test } from "vitest";
-import plugin from "../../plugins/emdash-inventory/src/plugin.ts";
+import plugin from "../../../src/plugin.ts";
 import { createSetOpeningBalance } from "../../src/application/set-opening-balance.ts";
 import { createHostedInventoryHandler } from "../../src/cloudflare/hosted-worker.ts";
 import { createCheckoutInventoryPort } from "../../src/features/checkout-inventory/index.ts";

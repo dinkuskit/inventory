@@ -13,7 +13,7 @@
     ]
   },
   "include": [
-    "plugins/emdash-inventory/src/**/*.ts",
-    "src/features/store-connect/**/*.ts"
+    "src/**/*.ts",
+    "service/src/features/store-connect/**/*.ts"
   ]
 }

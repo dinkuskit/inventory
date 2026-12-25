@@ -14,10 +14,10 @@ test("real stock-adjustment proof stays local and reopens durable state", async 
 	const [packageJson, tsconfig, config, probe, assertion, runner] =
 		await Promise.all([
 			json("../../package.json"),
-			json("../../tsconfig.cloudflare.json"),
-			json("../../wrangler.stock-adjustment-proof.jsonc"),
-			text("../../tools/stock-adjustment-local-proof.ts"),
-			text("../../tools/assert-stock-adjustment-real-proof.mjs"),
+			json("../../service/tsconfig.json"),
+			json("../../service/wrangler.stock-adjustment-proof.jsonc"),
+			text("../../service/tools/stock-adjustment-local-proof.ts"),
+			text("../../service/tools/assert-stock-adjustment-real-proof.mjs"),
 			text("../../bin/prove-stock-adjustment-real"),
 		]);
 

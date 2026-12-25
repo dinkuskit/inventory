@@ -1,7 +1,6 @@
 {
-	"$schema": "../../node_modules/@emdash-cms/plugin-cli/schemas/emdash-plugin.schema.json",
+	"$schema": "./node_modules/@emdash-cms/plugin-cli/schemas/emdash-plugin.schema.json",
 	"slug": "dinkus-inventory",
-	"version": "0.0.0",
 	"license": "MIT",
 	"publisher": "inventory.example.invalid",
 	"name": "DinkusKit Inventory",

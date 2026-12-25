@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
-import plugin from "../../plugins/emdash-inventory/src/plugin.ts";
-import { createAccountAuthenticator } from "../../src/cloudflare/account-auth.ts";
+import plugin from "../../src/plugin.ts";
+import { createAccountAuthenticator } from "../../service/src/cloudflare/account-auth.ts";
 
 // Independent consumer contract tests. The issuer here is a labeled simulation;
 // installed-plugin and real website-route proof is recorded separately.

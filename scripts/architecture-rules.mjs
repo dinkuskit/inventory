@@ -34,119 +34,122 @@ const FEATURE_SHARED_DEPENDENCIES = new Map([
 	[
 		"local-store",
 		new Set([
-			"src/application/location-registry.ts",
-			"src/application/preview-confirm-opening-balance.ts",
-			"src/application/read-inventory.ts",
-			"src/domain/location-registry.ts",
-			"src/domain/opening-balance.ts",
-			"src/storage/inventory-store.ts",
-			"src/features/managed-sku/index.ts",
-			"src/features/stock-adjustment/index.ts",
-			"src/features/stock-transfer/index.ts",
-			"src/features/stock-reservation/index.ts",
-			"src/features/checkout-inventory/index.ts",
+			"service/src/application/location-registry.ts",
+			"service/src/application/preview-confirm-opening-balance.ts",
+			"service/src/application/read-inventory.ts",
+			"service/src/domain/location-registry.ts",
+			"service/src/domain/opening-balance.ts",
+			"service/src/storage/inventory-store.ts",
+			"service/src/features/managed-sku/index.ts",
+			"service/src/features/stock-adjustment/index.ts",
+			"service/src/features/stock-transfer/index.ts",
+			"service/src/features/stock-reservation/index.ts",
+			"service/src/features/checkout-inventory/index.ts",
 		]),
 	],
 	[
 		"managed-sku",
 		new Set([
-			"src/domain/exact-decimal.ts",
-			"src/domain/opening-balance.ts",
-			"src/storage/inventory-store.ts",
+			"service/src/domain/exact-decimal.ts",
+			"service/src/domain/opening-balance.ts",
+			"service/src/storage/inventory-store.ts",
 		]),
 	],
 	[
 		"stock-adjustment",
 		new Set([
-			"src/domain/exact-decimal.ts",
-			"src/domain/opening-balance.ts",
-			"src/storage/inventory-store.ts",
+			"service/src/domain/exact-decimal.ts",
+			"service/src/domain/opening-balance.ts",
+			"service/src/storage/inventory-store.ts",
 		]),
 	],
 	[
 		"stock-transfer",
 		new Set([
-			"src/features/managed-sku/index.ts",
-			"src/domain/exact-decimal.ts",
-			"src/domain/opening-balance.ts",
-			"src/storage/inventory-store.ts",
+			"service/src/features/managed-sku/index.ts",
+			"service/src/domain/exact-decimal.ts",
+			"service/src/domain/opening-balance.ts",
+			"service/src/storage/inventory-store.ts",
 		]),
 	],
 	[
 		"stock-reservation",
 		new Set([
-			"src/domain/exact-decimal.ts",
-			"src/domain/opening-balance.ts",
-			"src/storage/inventory-store.ts",
+			"service/src/domain/exact-decimal.ts",
+			"service/src/domain/opening-balance.ts",
+			"service/src/storage/inventory-store.ts",
 		]),
 	],
 	[
 		"checkout-inventory",
 		new Set([
-			"src/features/managed-sku/index.ts",
-			"src/domain/exact-decimal.ts",
-			"src/domain/opening-balance.ts",
-			"src/storage/inventory-store.ts",
-			"src/features/stock-reservation/index.ts",
+			"service/src/features/managed-sku/index.ts",
+			"service/src/domain/exact-decimal.ts",
+			"service/src/domain/opening-balance.ts",
+			"service/src/storage/inventory-store.ts",
+			"service/src/features/stock-reservation/index.ts",
 		]),
 	],
 ]);
 
 const REQUIRED_FILES = [
 	"FEATURE_MAP.md",
+	"emdash-plugin.jsonc",
+	"src/plugin.ts",
 	"bin/verify-inventory",
 	"skills/inventory-verification/SKILL.md",
 	"scripts/check-architecture.mjs",
 	"scripts/architecture-rules.mjs",
-	"src/domain/exact-decimal.ts",
-	"src/features/local-store/index.ts",
-	"src/features/managed-sku/domain.ts",
-	"src/features/managed-sku/index.ts",
-	"src/features/managed-sku/register.ts",
-	"src/features/stock-adjustment/adjust.ts",
-	"src/features/stock-adjustment/domain.ts",
-	"src/features/stock-adjustment/index.ts",
-	"src/features/stock-adjustment/preview-confirm.ts",
-	"src/features/stock-transfer/domain.ts",
-	"src/features/stock-transfer/execute.ts",
-	"src/features/stock-transfer/index.ts",
-	"src/features/stock-transfer/read.ts",
-	"src/features/stock-reservation/domain.ts",
-	"src/features/stock-reservation/execute.ts",
-	"src/features/stock-reservation/index.ts",
-	"src/features/checkout-inventory/domain.ts",
-	"src/features/checkout-inventory/execute.ts",
-	"src/features/checkout-inventory/index.ts",
-	"tests/managed-sku/public-entry.test.mjs",
-	"tests/stock-adjustment/domain.test.mjs",
-	"tests/stock-adjustment/preview-confirm-stock-adjustment.test.mjs",
-	"tests/stock-adjustment/public-entry.test.mjs",
-	"tests/cloudflare/stock-adjustment.test.mjs",
-	"tests/stock-transfer/created-stock-transfer.test.mjs",
-	"tests/stock-transfer/domain.test.mjs",
-	"tests/stock-transfer/in-transit-stock-transfer.test.mjs",
-	"tests/stock-transfer/list-stock-transfers.test.mjs",
-	"tests/stock-transfer/public-entry.test.mjs",
-	"tests/stock-transfer/received-stock-transfer.test.mjs",
-	"tests/cloudflare/stock-transfer.test.mjs",
+	"service/src/domain/exact-decimal.ts",
+	"service/src/features/local-store/index.ts",
+	"service/src/features/managed-sku/domain.ts",
+	"service/src/features/managed-sku/index.ts",
+	"service/src/features/managed-sku/register.ts",
+	"service/src/features/stock-adjustment/adjust.ts",
+	"service/src/features/stock-adjustment/domain.ts",
+	"service/src/features/stock-adjustment/index.ts",
+	"service/src/features/stock-adjustment/preview-confirm.ts",
+	"service/src/features/stock-transfer/domain.ts",
+	"service/src/features/stock-transfer/execute.ts",
+	"service/src/features/stock-transfer/index.ts",
+	"service/src/features/stock-transfer/read.ts",
+	"service/src/features/stock-reservation/domain.ts",
+	"service/src/features/stock-reservation/execute.ts",
+	"service/src/features/stock-reservation/index.ts",
+	"service/src/features/checkout-inventory/domain.ts",
+	"service/src/features/checkout-inventory/execute.ts",
+	"service/src/features/checkout-inventory/index.ts",
+	"service/spec/managed-sku/public-entry.test.mjs",
+	"service/spec/stock-adjustment/domain.test.mjs",
+	"service/spec/stock-adjustment/preview-confirm-stock-adjustment.test.mjs",
+	"service/spec/stock-adjustment/public-entry.test.mjs",
+	"service/spec/cloudflare/stock-adjustment.test.mjs",
+	"service/spec/stock-transfer/created-stock-transfer.test.mjs",
+	"service/spec/stock-transfer/domain.test.mjs",
+	"service/spec/stock-transfer/in-transit-stock-transfer.test.mjs",
+	"service/spec/stock-transfer/list-stock-transfers.test.mjs",
+	"service/spec/stock-transfer/public-entry.test.mjs",
+	"service/spec/stock-transfer/received-stock-transfer.test.mjs",
+	"service/spec/cloudflare/stock-transfer.test.mjs",
 	"bin/verify-stock-adjustment",
 	"skills/stock-adjustment-verification/SKILL.md",
 	"bin/verify-stock-transfer",
 	"skills/stock-transfer-verification/SKILL.md",
-	"tests/stock-reservation/domain.test.mjs",
-	"tests/stock-reservation/public-entry.test.mjs",
-	"tests/stock-reservation/reserve-release.test.mjs",
-	"tests/cloudflare/stock-reservation.test.mjs",
+	"service/spec/stock-reservation/domain.test.mjs",
+	"service/spec/stock-reservation/public-entry.test.mjs",
+	"service/spec/stock-reservation/reserve-release.test.mjs",
+	"service/spec/cloudflare/stock-reservation.test.mjs",
 	"bin/verify-stock-reservation",
 	"skills/stock-reservation-verification/SKILL.md",
-	"tests/checkout-inventory/domain.test.mjs",
-	"tests/checkout-inventory/public-entry.test.mjs",
-	"tests/checkout-inventory/reserve-release.test.mjs",
-	"tests/cloudflare/checkout-inventory.test.mjs",
+	"service/spec/checkout-inventory/domain.test.mjs",
+	"service/spec/checkout-inventory/public-entry.test.mjs",
+	"service/spec/checkout-inventory/reserve-release.test.mjs",
+	"service/spec/cloudflare/checkout-inventory.test.mjs",
 	"bin/verify-checkout-inventory",
 	"skills/checkout-inventory-verification/SKILL.md",
-	"tools/checkout-inventory-local-proof.ts",
-	"wrangler.checkout-inventory-proof.jsonc",
+	"service/package.json",
+	"service/tools/checkout-inventory-local-proof.ts",
+	"service/wrangler.checkout-inventory-proof.jsonc",
 	"tests/workflows/repository-architecture.test.mjs",
 	".github/workflows/repo-contract.yml",
 ];
@@ -189,11 +192,11 @@ function resolvedRepositoryPath(path, specifier) {
 }
 
 function featureOwner(path) {
-	return path.match(/^src\/features\/([^/]+)\//)?.[1] ?? null;
+	return path.match(/^service\/src\/features\/([^/]+)\//)?.[1] ?? null;
 }
 
 function featureTarget(path) {
-	const match = path.match(/^src\/features\/([^/]+)(?:\/(.*))?$/);
+	const match = path.match(/^service\/src\/features\/([^/]+)(?:\/(.*))?$/);
 	if (!match) return null;
 	return { id: match[1], remainder: match[2] ?? "" };
 }
@@ -222,7 +225,7 @@ export function findImportViolations(path, source) {
 		}
 		if (owner) {
 			const allowed = FEATURE_SHARED_DEPENDENCIES.get(owner) ?? new Set();
-			if (target.startsWith("src/") && !allowed.has(target)) {
+			if (target.startsWith("service/src/") && !allowed.has(target)) {
 				violations.push({
 					path,
 					specifier,
@@ -324,8 +327,8 @@ export async function auditInventoryArchitecture(rootInput) {
 		if (!files.includes(required)) findings.push(`missing required file: ${required}`);
 	}
 	for (const forbidden of [
-		"src/domain/managed-sku.ts",
-		"src/application/register-managed-sku.ts",
+		"service/src/domain/managed-sku.ts",
+		"service/src/application/register-managed-sku.ts",
 	]) {
 		if (files.includes(forbidden)) findings.push(`superseded pilot path remains: ${forbidden}`);
 	}
@@ -333,7 +336,7 @@ export async function auditInventoryArchitecture(rootInput) {
 		findings.push(`FEATURE_MAP.md: ${error}`);
 	}
 	for (const path of files) {
-		if (!/^(?:src|tests|scripts|tools)\//.test(path)) continue;
+		if (!/^(?:src|tests|scripts|tools|service\/(?:src|spec|tools))\//.test(path)) continue;
 		if (!/[.](?:[cm]?[jt]sx?|mjs)$/.test(path)) continue;
 		const source = await readFile(join(root, path), "utf8");
 		for (const violation of findImportViolations(path, source)) {
@@ -350,21 +353,21 @@ export async function auditInventoryArchitecture(rootInput) {
 	if (manifest.scripts?.["verify:full"] !== "bin/verify-inventory full") {
 		findings.push("package verify:full must use the canonical verifier");
 	}
-	const rootEntry = await readFile(join(root, "src/index.ts"), "utf8");
+	const rootEntry = await readFile(join(root, "service/src/index.ts"), "utf8");
 	if (!rootEntry.includes('from "./features/local-store/index.ts"')) {
-		findings.push("src/index.ts must compose the local-store public entry");
+		findings.push("service/src/index.ts must compose the local-store public entry");
 	}
 	if (!rootEntry.includes('from "./features/managed-sku/index.ts"')) {
-		findings.push("src/index.ts must compose the managed-SKU public entry");
+		findings.push("service/src/index.ts must compose the managed-SKU public entry");
 	}
 	if (!rootEntry.includes('from "./features/stock-adjustment/index.ts"')) {
-		findings.push("src/index.ts must compose the stock-adjustment public entry");
+		findings.push("service/src/index.ts must compose the stock-adjustment public entry");
 	}
 	if (!rootEntry.includes('from "./features/stock-transfer/index.ts"')) {
-		findings.push("src/index.ts must compose the stock-transfer public entry");
+		findings.push("service/src/index.ts must compose the stock-transfer public entry");
 	}
 	if (!rootEntry.includes('from "./features/checkout-inventory/index.ts"')) {
-		findings.push("src/index.ts must compose the checkout-inventory public entry");
+		findings.push("service/src/index.ts must compose the checkout-inventory public entry");
 	}
 	return findings;
 }

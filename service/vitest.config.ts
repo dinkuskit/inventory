@@ -8,7 +8,7 @@ export default defineConfig({
 		}),
 	],
 	test: {
-		include: ["tests/cloudflare/**/*.test.mjs"],
+		include: ["spec/cloudflare/**/*.test.mjs"],
 		maxWorkers: 1,
 	},
 });

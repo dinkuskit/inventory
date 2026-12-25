@@ -3,8 +3,8 @@ import { describe, expect, it } from "vitest";
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
 import { createAccountAuthenticator } from "../../src/cloudflare/account-auth.ts";
 import { createHostedInventoryHandler } from "../../src/cloudflare/hosted-worker.ts";
-import { stockList, stockShow } from "../../src/cli/commands.mjs";
-import { CliError } from "../../src/cli/kernel.mjs";
+import { stockList, stockShow } from "../../../src/cli/commands.mjs";
+import { CliError } from "../../../src/cli/kernel.mjs";
 
 const origin = "https://inventory.invalid";
 const issuer = "https://accounts.inventory.invalid";

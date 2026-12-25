@@ -6,10 +6,10 @@ repo_root=$(dirname -- "$script_dir")
 cd "$repo_root"
 
 node --experimental-sqlite --experimental-strip-types \
-	--test tests/managed-sku/*.test.mjs
+	--test service/spec/managed-sku/*.test.mjs
 
 node --experimental-sqlite --experimental-strip-types \
-	--test tests/inventory/aggregate-stock-read.test.mjs
+	--test service/spec/inventory/aggregate-stock-read.test.mjs
 
 npm run test:cloudflare
 

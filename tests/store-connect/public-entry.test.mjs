@@ -5,13 +5,13 @@ import { readFile } from "node:fs/promises";
 import {
 	STORE_CONNECT_CLIENT_ID,
 	canonicalizeSiteOrigin,
-} from "../../src/features/store-connect/index.ts";
-import { createAccountConnections } from "../../src/features/hosted-onboarding/index.ts";
+} from "../../service/src/features/store-connect/index.ts";
+import { createAccountConnections } from "../../service/src/features/hosted-onboarding/index.ts";
 
 const require = createRequire(import.meta.url);
 
 test("store-connect public entry does not expose protocol internals", async () => {
-	const entry = await import("../../src/features/store-connect/index.ts");
+	const entry = await import("../../service/src/features/store-connect/index.ts");
 	assert.equal(typeof entry.canonicalizeSiteOrigin, "function");
 	assert.equal(typeof entry.createPkcePair, "function");
 	assert.equal(entry.STORE_CONNECT_CLIENT_ID, STORE_CONNECT_CLIENT_ID);
@@ -20,14 +20,14 @@ test("store-connect public entry does not expose protocol internals", async () =
 });
 
 test("package root composes the store-connect public entry", async () => {
-	const root = await import("../../src/index.ts");
+	const root = await import("../../service/src/index.ts");
 	assert.equal(root.STORE_CONNECT_CLIENT_ID, STORE_CONNECT_CLIENT_ID);
 	assert.equal(typeof root.createAccountConnections, "function");
 	assert.equal(typeof createAccountConnections, "function");
 });
 
 test("plugin source uses host-attested user binding and public proof route", async () => {
-	const source = await readFile(new URL("../../plugins/emdash-inventory/src/plugin.ts", import.meta.url), "utf8");
+	const source = await readFile(new URL("../../src/plugin.ts", import.meta.url), "utf8");
 	assert.match(source, /permission:\s*"plugins:manage"/);
 	assert.match(source, /requireBoundAdministrator/);
 	assert.match(source, /"store-proof"/);

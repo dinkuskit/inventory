@@ -25,22 +25,22 @@ case "$proof_port" in
 		;;
 esac
 
-echo '$ node --experimental-sqlite --experimental-strip-types tools/aggregate-stock-read-local-sqlite-proof.mjs <new-temporary-sqlite-file>'
+echo '$ node --experimental-sqlite --experimental-strip-types service/tools/aggregate-stock-read-local-sqlite-proof.mjs <new-temporary-sqlite-file>'
 node --experimental-sqlite --experimental-strip-types \
-	tools/aggregate-stock-read-local-sqlite-proof.mjs \
+	service/tools/aggregate-stock-read-local-sqlite-proof.mjs \
 	"$proof_temp/inventory.sqlite"
 
 request='{"poolId":"pool_local_proof","skuId":"sku_local_proof_hat","scope":{"kind":"all_locations"}}'
 
 start_workers() {
-	npm exec -- wrangler dev \
+	service/node_modules/.bin/wrangler dev \
 		--local \
 		--persist-to "$proof_temp/cloudflare-state" \
 		--ip 127.0.0.1 \
 		--port "$proof_port" \
 		--log-level error \
-		-c wrangler.aggregate-stock-proof.jsonc \
-		-c wrangler.jsonc \
+		-c service/wrangler.aggregate-stock-proof.jsonc \
+		-c service/wrangler.jsonc \
 		</dev/null >"$proof_temp/wrangler.log" 2>&1 &
 	proof_pid=$!
 }
@@ -68,7 +68,7 @@ read_through_binding() {
 	return 1
 }
 
-echo '$ wrangler dev --local --persist-to <temporary-cloudflare-state> -c wrangler.aggregate-stock-proof.jsonc -c wrangler.jsonc'
+echo '$ wrangler dev --local --persist-to <temporary-cloudflare-state> -c service/wrangler.aggregate-stock-proof.jsonc -c service/wrangler.jsonc'
 start_workers
 first_result=$(read_through_binding)
 stop_proof_runtime

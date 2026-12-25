@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const commerceRoot = resolve(
 	process.env.DINKUSKIT_COMMERCE_CHECKOUT_ROOT ??
-		join(root, "..", "commerce-checkout-experience"),
+		join(root, "../..", "commerce-checkout-experience"),
 );
 /**
  * Accepted Commerce revision whose CheckoutInventoryPort.reserve may return

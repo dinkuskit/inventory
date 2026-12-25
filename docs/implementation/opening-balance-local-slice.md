@@ -26,11 +26,11 @@ configuration, or production data.
 
 | Module | Owns | Does not own |
 | --- | --- | --- |
-| `src/domain/opening-balance.ts` | Versioned command, quantity, terminal-result, balance, and receipt types; normalization and digest input | Persistence, authentication, transport, clocks, IDs |
-| `src/application/set-opening-balance.ts` | Replay/conflict behavior, business rejection precedence, one-time opening balance, receipt/result construction | SQL, HTTP, UI, authentication |
-| `src/storage/inventory-store.ts` | Platform-neutral transaction and read contracts | Business rules or storage implementation |
-| `src/storage/local-sqlite-test-store.ts` | Real local-file transactions and test inspection reads | Production durability claims, Cloudflare binding, business decisions |
-| `src/index.ts` | Platform-neutral domain, application, and transaction-port exports | The local SQLite test adapter, package publication, or compatibility promise |
+| `service/src/domain/opening-balance.ts` | Versioned command, quantity, terminal-result, balance, and receipt types; normalization and digest input | Persistence, authentication, transport, clocks, IDs |
+| `service/src/application/set-opening-balance.ts` | Replay/conflict behavior, business rejection precedence, one-time opening balance, receipt/result construction | SQL, HTTP, UI, authentication |
+| `service/src/storage/inventory-store.ts` | Platform-neutral transaction and read contracts | Business rules or storage implementation |
+| `service/src/storage/local-sqlite-test-store.ts` | Real local-file transactions and test inspection reads | Production durability claims, Cloudflare binding, business decisions |
+| `service/src/index.ts` | Platform-neutral domain, application, and transaction-port exports | The local SQLite test adapter, package publication, or compatibility promise |
 
 ## Types and interfaces
 

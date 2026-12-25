@@ -44,7 +44,7 @@ When an executable exists, the package manifest maps:
 ```
 
 The scaffold executable exists, so the manifest now carries this mapping. The
-package stays private and unpublished.
+CLI ships in the `@dinkuskit/inventory` package, which is not published yet.
 
 ## Usage
 

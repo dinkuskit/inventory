@@ -17,24 +17,24 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-echo '$ node tools/checkout-inventory-local-sqlite-proof.mjs <temporary-sqlite-file>'
+echo '$ node service/tools/checkout-inventory-local-sqlite-proof.mjs <temporary-sqlite-file>'
 node --experimental-sqlite --experimental-strip-types \
-	tools/checkout-inventory-local-sqlite-proof.mjs \
+	service/tools/checkout-inventory-local-sqlite-proof.mjs \
 	"$proof_temp/inventory.sqlite"
 
-echo '$ node tools/checkout-inventory-concurrency-proof.mjs seed + two worker processes'
+echo '$ node service/tools/checkout-inventory-concurrency-proof.mjs seed + two worker processes'
 node --experimental-sqlite --experimental-strip-types \
-	tools/checkout-inventory-concurrency-proof.mjs \
+	service/tools/checkout-inventory-concurrency-proof.mjs \
 	"$proof_temp/race.sqlite" seed seed >"$proof_temp/seed.json"
 
 left_log="$proof_temp/left.json"
 right_log="$proof_temp/right.json"
 node --experimental-sqlite --experimental-strip-types \
-	tools/checkout-inventory-concurrency-proof.mjs \
+	service/tools/checkout-inventory-concurrency-proof.mjs \
 	"$proof_temp/race.sqlite" op_proc_left >"$left_log" &
 left_pid=$!
 node --experimental-sqlite --experimental-strip-types \
-	tools/checkout-inventory-concurrency-proof.mjs \
+	service/tools/checkout-inventory-concurrency-proof.mjs \
 	"$proof_temp/race.sqlite" op_proc_right >"$right_log" &
 right_pid=$!
 wait "$left_pid"
@@ -49,19 +49,19 @@ if (JSON.stringify(outcomes) !== JSON.stringify(["rejected", "reserved"])) {
 }
 EOF
 
-echo '$ node tools/checkout-inventory-commerce-port-proof.mjs'
-node tools/checkout-inventory-commerce-port-proof.mjs
+echo '$ node service/tools/checkout-inventory-commerce-port-proof.mjs'
+node service/tools/checkout-inventory-commerce-port-proof.mjs
 
 proof_port=${DINKUSKIT_INVENTORY_CHECKOUT_PROOF_PORT:-18791}
 proof_pid=""
 start_runtime() {
-	npm exec -- wrangler dev \
+	service/node_modules/.bin/wrangler dev \
 		--local \
 		--persist-to "$proof_temp/cloudflare-state" \
 		--ip 127.0.0.1 \
 		--port "$proof_port" \
 		--log-level error \
-		-c wrangler.checkout-inventory-proof.jsonc \
+		-c service/wrangler.checkout-inventory-proof.jsonc \
 		</dev/null >"$proof_temp/wrangler.log" 2>&1 &
 	proof_pid=$!
 }
@@ -93,7 +93,7 @@ request_action() {
 	return 1
 }
 
-echo '$ wrangler dev --local --persist-to <temporary-cloudflare-state> -c wrangler.checkout-inventory-proof.jsonc'
+echo '$ wrangler dev --local --persist-to <temporary-cloudflare-state> -c service/wrangler.checkout-inventory-proof.jsonc'
 start_runtime
 request_action commit "$proof_temp/commit.json"
 stop_runtime

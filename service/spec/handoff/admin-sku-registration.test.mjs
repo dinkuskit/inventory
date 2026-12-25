@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import plugin from "../../plugins/emdash-inventory/src/plugin.ts";
+import plugin from "../../../src/plugin.ts";
 import { createHostedInventoryHandler } from "../../src/cloudflare/hosted-worker.ts";
 
 const service = "https://inventory.dinkuskit.invalid";

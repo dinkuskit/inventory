@@ -56,7 +56,7 @@ The service keeps compatibility date `2026-08-28` because the pinned local
 workerd binary does not support today's date. This is a local runtime limit.
 
 Run `bin/verify-inventory quick|full`; focused checks are `npm run test:hosted`,
-`npm run typecheck:plugin`, `npm run build:plugin` and `npm run bundle:plugin`.
+`npm run typecheck`, `npm run build` and `npm run bundle:plugin`.
 `node tools/run-hosted-onboarding-proof.mjs` detects a Node 24 executable
 read-only and runs the disposable local EmDash dispatcher/sandbox host with
 local SQLite Durable Objects. Website/account identity is a labeled synthetic
