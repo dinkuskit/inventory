@@ -57,7 +57,7 @@
   "scripts": {
     "build": "emdash-plugin validate && emdash-plugin build && node scripts/check-registry-bundle.mjs && npm run build:admin",
     "build:admin": "node scripts/build-admin.mjs",
-    "prepack": "npm run build",
+    "prepack": "npm run build 1>&2",
     "typecheck": "tsc --noEmit",
     "typecheck:admin": "tsc --project tsconfig.admin.json",
     "test": "npm run build && npm run test:node && npm run test:admin",
