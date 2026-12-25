@@ -268,6 +268,7 @@ function buildPluginSchemas() {
 		locationsSchema,
 		intentSchema,
 		statusSchema,
+		managedSkuSchema,
 		managedSkuListSchema,
 		adjustmentPreviewSchema,
 		stockCommandSchema,
