@@ -1,6 +1,6 @@
 {
   "name": "@dinkuskit/inventory",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Connect and administer DinkusKit Inventory inside EmDash, with the dinkus-inventory CLI",
   "type": "module",
   "bin": {
