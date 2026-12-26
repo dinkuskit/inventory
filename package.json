@@ -1,6 +1,6 @@
 {
   "name": "@dinkuskit/inventory",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Connect and administer DinkusKit Inventory inside EmDash, with the dinkus-inventory CLI",
   "type": "module",
   "bin": {
@@ -52,7 +52,13 @@
   "bugs": {
     "url": "https://github.com/dinkuskit/inventory/issues"
   },
-  "keywords": ["emdash", "emdash-plugin", "dinkuskit", "inventory", "stock-management"],
+  "keywords": [
+    "emdash",
+    "emdash-plugin",
+    "dinkuskit",
+    "inventory",
+    "stock-management"
+  ],
   "publishConfig": {
     "access": "public"
   },
