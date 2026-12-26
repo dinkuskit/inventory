@@ -10,6 +10,8 @@ import {
   parseSelector,
   recordMatches,
   resolvePdsEndpoint,
+  tarballContentsMatch,
+  verifyPdsRelease,
 } from "../../.github/scripts/verify-registry-release.mjs";
 import {
   runExtractedGateScriptProcess,
@@ -993,6 +995,81 @@ test("prepare-emdash-release.mjs builds official emdash-plugin release prepare t
         ),
     );
     assert.equal(pdsEndpoint, "https://publisher.example");
+
+    // Rebuilding the identical bundle later changes gzip/tar timestamps; verifyPdsRelease
+    // falls back to comparing decompressed file contents and still fails closed on edits.
+    const { gzipSync } = await import("node:zlib");
+    const makeTar = (files, mtime) => {
+      const blocks = [];
+      for (const [name, content] of Object.entries(files)) {
+        const data = Buffer.from(content);
+        const header = Buffer.alloc(512);
+        header.write(name, 0, "utf8");
+        header.write("0000644\0", 100, "utf8");
+        header.write("0000000\0", 108, "utf8");
+        header.write("0000000\0", 116, "utf8");
+        header.write(`${data.byteLength.toString(8).padStart(11, "0")}\0`, 124, "utf8");
+        header.write(`${mtime.toString(8).padStart(11, "0")}\0`, 136, "utf8");
+        header.fill(0x20, 148, 156);
+        header.write("0", 156, "utf8");
+        header.write("ustar\0", 257, "utf8");
+        header.write("00", 263, "utf8");
+        let sum = 0;
+        for (const byte of header) sum += byte;
+        header.write(`${sum.toString(8).padStart(6, "0")}\0 `, 148, "utf8");
+        blocks.push(header, data);
+        const pad = (512 - (data.byteLength % 512)) % 512;
+        if (pad) blocks.push(Buffer.alloc(pad));
+      }
+      blocks.push(Buffer.alloc(1024));
+      return gzipSync(Buffer.concat(blocks));
+    };
+    const tarA = makeTar({ "dist/plugin.mjs": "export default 1;", "emdash-plugin.jsonc": '{"version":"0.1.0"}' }, 1700000001);
+    const tarB = makeTar({ "dist/plugin.mjs": "export default 1;", "emdash-plugin.jsonc": '{"version":"0.1.0"}' }, 1700000999);
+    const tarMutated = makeTar({ "dist/plugin.mjs": "export default 2;", "emdash-plugin.jsonc": '{"version":"0.1.0"}' }, 1700000999);
+    assert.notEqual(computePackageChecksum(tarA), computePackageChecksum(tarB));
+    assert.deepEqual(tarballContentsMatch(tarA, tarB), { ok: true, reasons: [] });
+    assert.equal(tarballContentsMatch(tarA, tarMutated).ok, false);
+
+    const localTarPath = join(tempDir, "rebuilt.tar.gz");
+    await writeFile(localTarPath, tarB);
+    const remoteChecksum = computePackageChecksum(tarA);
+    await verifyPdsRelease({
+      publisherDid: "did:plc:release-test",
+      slug: "dinkus-inventory",
+      version: "0.1.0",
+      bundleFile: localTarPath,
+      attempts: 1,
+      delayMs: 1,
+      fetchImpl: async (url) => {
+        const href = String(url);
+        if (href.includes("plc.directory")) {
+          return new Response(JSON.stringify({
+            service: [{ id: "#atproto_pds", serviceEndpoint: "https://publisher.example" }],
+          }));
+        }
+        if (href.includes("getRecord")) {
+          return new Response(JSON.stringify({
+            uri: "at://did:plc:release-test/com.emdashcms.experimental.package.release/dinkus-inventory:0.1.0",
+            cid: "bafyrecord",
+            value: {
+              package: "dinkus-inventory",
+              version: "0.1.0",
+              artifacts: {
+                package: {
+                  checksum: remoteChecksum,
+                  blob: { ref: { $link: "bafkreitest" }, size: tarA.byteLength, mimeType: "application/gzip" },
+                },
+              },
+            },
+          }));
+        }
+        if (href.includes("getBlob")) {
+          return new Response(tarA);
+        }
+        throw new Error(`unexpected URL ${href}`);
+      },
+    });
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
