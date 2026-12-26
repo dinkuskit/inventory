@@ -214,10 +214,11 @@ test("v1 SQLite HTTP: multi-location stock transfer create, dispatch, receive, c
 	const created = await client.createTransfer(createCmd);
 	assert.deepEqual(await client.createTransfer(createCmd), created);
 
-	const listed1 = await client.listTransfers();
-	assert.equal(listed1.length, 1);
-	assert.equal(listed1[0].status, "created");
-	assert.equal(listed1[0].lines[0].sku, product.sku);
+	const listed1 = await client.listTransfers({ view: "open" });
+	assert.equal(listed1.rows.length, 1);
+	assert.equal(listed1.nextCursor, null);
+	assert.equal(listed1.rows[0].status, "created");
+	assert.equal(listed1.rows[0].lines[0].sku, product.sku);
 	assert.equal((await row()).available, "6");
 
 	// Stale version rejected with VERSION_CONFLICT
@@ -228,29 +229,62 @@ test("v1 SQLite HTTP: multi-location stock transfer create, dispatch, receive, c
 	}), { code: "VERSION_CONFLICT" });
 
 	// Dispatch -> Receive moves stock from Fulfillment (10 -> 6) to West Depot (0 -> 4)
-	await client.dispatchTransfer({ commandId: crypto.randomUUID(), transferId: created.transferId, expectedVersion: listed1[0].version });
-	const listed2 = await client.listTransfers();
-	assert.equal(listed2[0].status, "in_transit");
-	await client.receiveTransfer({ commandId: crypto.randomUUID(), transferId: created.transferId, expectedVersion: listed2[0].version });
-	const listed3 = await client.listTransfers();
-	assert.equal(listed3[0].status, "received");
+	await client.dispatchTransfer({ commandId: crypto.randomUUID(), transferId: created.transferId, expectedVersion: listed1.rows[0].version });
+	const listed2 = await client.listTransfers({ view: "open" });
+	assert.equal(listed2.rows[0].status, "in_transit");
+	await client.receiveTransfer({ commandId: crypto.randomUUID(), transferId: created.transferId, expectedVersion: listed2.rows[0].version });
+	const listed3 = await client.listTransfers({ view: "done" });
+	assert.equal(listed3.rows[0].status, "received");
 	assert.equal((await row()).onHand, "6");
 	const destBalance = await store.readBalance({ poolId: options.poolId, skuId, locationId: second.locationId });
 	assert.equal(destBalance.onHand.value, "4");
 
 	// Cancel transfer releases committed stock back to available
-	const secondTransfer = await client.createTransfer({
+	const secondCmd = {
 		commandId: crypto.randomUUID(),
 		originLocationId: options.locationId,
 		destinationLocationId: second.locationId,
 		lines: [{ skuId, quantity: "2" }],
 		expectedDispatchDate: "2026-06-04",
 		expectedArrivalDate: "2026-06-05",
-	});
+	};
+	const secondTransfer = await client.createTransfer(secondCmd);
 	assert.equal((await row()).available, "4");
-	const openTransfer = (await client.listTransfers()).find(tr => tr.transferId === secondTransfer.transferId);
+	const openTransfer = (await client.listTransfers({ view: "open" })).rows.find(tr => tr.transferId === secondTransfer.transferId);
 	await client.cancelTransfer({ commandId: crypto.randomUUID(), transferId: secondTransfer.transferId, expectedVersion: openTransfer.version });
 	assert.equal((await row()).available, "6");
-	assert.equal((await client.listTransfers()).find(tr => tr.transferId === secondTransfer.transferId).status, "canceled");
+
+	// Keyset pagination traverses all completed transfers beyond a single page
+	const page1 = await client.listTransfers({ view: "done", limit: 1 });
+	assert.equal(page1.rows.length, 1);
+	assert.ok(page1.nextCursor);
+	const page2 = await client.listTransfers({ view: "done", limit: 1, cursor: page1.nextCursor });
+	assert.equal(page2.rows.length, 1);
+	assert.equal(page2.nextCursor, null);
+	assert.notEqual(page1.rows[0].transferId, page2.rows[0].transferId);
+	const allDone = [...page1.rows, ...page2.rows];
+	assert.equal(allDone.find(tr => tr.transferId === secondTransfer.transferId).status, "canceled");
+
+	// Replay createTransfer after SKU is untracked returns exact original receipt (and rejects modified contents)
+	await client.adjust({ ...cas(await row()), delta: "-6" });
+	// Clear secondary location stock via a transfer back to primary so untrack is allowed
+	const returnTransfer = await client.createTransfer({
+		commandId: crypto.randomUUID(),
+		originLocationId: second.locationId,
+		destinationLocationId: options.locationId,
+		lines: [{ skuId, quantity: "4" }],
+		expectedDispatchDate: "2026-06-06",
+		expectedArrivalDate: "2026-06-06",
+	});
+	const retOpen = (await client.listTransfers({ view: "open" })).rows.find(tr => tr.transferId === returnTransfer.transferId);
+	await client.dispatchTransfer({ commandId: crypto.randomUUID(), transferId: returnTransfer.transferId, expectedVersion: retOpen.version });
+	const retTransit = (await client.listTransfers({ view: "open" })).rows.find(tr => tr.transferId === returnTransfer.transferId);
+	await client.receiveTransfer({ commandId: crypto.randomUUID(), transferId: returnTransfer.transferId, expectedVersion: retTransit.version });
+	await client.untrack(cas(await row()));
+	assert.deepEqual(await client.createTransfer(secondCmd), secondTransfer);
+	await assert.rejects(client.createTransfer({ ...secondCmd, lines: [{ skuId, quantity: "3" }] }), { code: "VALIDATION" });
+	// Historical transfer list retains archived SKU code
+	const doneAfterUntrack = await client.listTransfers({ view: "done" });
+	assert.equal(doneAfterUntrack.rows.find(tr => tr.transferId === secondTransfer.transferId).lines[0].sku, product.sku);
 	assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
 });

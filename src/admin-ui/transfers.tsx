@@ -1,17 +1,23 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { compareExactDecimal } from "../../service/src/domain/exact-decimal.ts";
 import {
 	quantity, unitLabel, type AdminLocationDto, type AdminTransferDto, type InventoryRowDto,
 } from "../../service/src/admin-contract/index.ts";
-import type { Send } from "./use-admin.ts";
+import type { CommittedCommand, Send } from "./use-admin.ts";
 
 type TransferDraftLine = { id: number; skuId: string; quantity: string };
 type TransfersProps = {
 	rows: InventoryRowDto[];
 	locations: AdminLocationDto[];
-	transfers: AdminTransferDto[];
+	openTransfers: AdminTransferDto[];
+	openNextCursor: string | null;
+	doneTransfers: AdminTransferDto[];
+	doneNextCursor: string | null;
+	loadingMore: boolean;
+	onLoadMore: (view: "open" | "done") => void;
 	busy: boolean;
 	send: Send;
+	lastCommitted?: CommittedCommand;
 };
 
 const statusLabels: Record<AdminTransferDto["status"], string> = {
@@ -25,57 +31,91 @@ function todayIso(): string {
 	return new Date().toISOString().slice(0, 10);
 }
 
-export function TransfersView({ rows, locations, transfers, busy, send }: TransfersProps) {
+export function TransfersView({
+	rows, locations, openTransfers, openNextCursor, doneTransfers, doneNextCursor,
+	loadingMore, onLoadMore, busy, send, lastCommitted,
+}: TransfersProps) {
 	const activeLocations = locations.filter(loc => loc.status === "active");
 	const tracked = rows.filter((row): row is InventoryRowDto & { skuId: string } => !!row.skuId);
+	const firstOriginId = activeLocations[0]?.locationId ?? "";
+	const firstDestId = activeLocations[1]?.locationId ?? "";
+	const firstTrackedId = tracked[0]?.skuId ?? "";
+
 	const [view, setView] = useState<"open" | "done">("open");
 	const [creating, setCreating] = useState(false);
-	const [originId, setOriginId] = useState(activeLocations[0]?.locationId ?? "");
-	const [destId, setDestId] = useState(activeLocations[1]?.locationId ?? "");
+	const [originId, setOriginId] = useState(firstOriginId);
+	const [destId, setDestId] = useState(firstDestId);
 	const [dispatchDate, setDispatchDate] = useState(todayIso);
 	const [arrivalDate, setArrivalDate] = useState(todayIso);
 	const [note, setNote] = useState("");
-	const [nextId, setNextId] = useState(2);
-	const [lines, setLines] = useState<TransferDraftLine[]>([{ id: 1, skuId: tracked[0]?.skuId ?? "", quantity: "" }]);
+	const nextIdRef = useRef(2);
+	const [lines, setLines] = useState<TransferDraftLine[]>([{ id: 1, skuId: firstTrackedId, quantity: "" }]);
+	const [pendingCreateId, setPendingCreateId] = useState<string>();
 	const [error, setError] = useState("");
 
-	const effectiveOrigin = activeLocations.some(l => l.locationId === originId) ? originId : (activeLocations[0]?.locationId ?? "");
-	const destChoices = activeLocations.filter(l => l.locationId !== effectiveOrigin);
-	const effectiveDest = destChoices.some(l => l.locationId === destId) ? destId : (destChoices[0]?.locationId ?? "");
+	// Initialize empty selections on first load; never silently replace an already chosen SKU or location.
+	useEffect(() => {
+		if (!originId && firstOriginId) setOriginId(firstOriginId);
+	}, [originId, firstOriginId]);
+	useEffect(() => {
+		if (!destId && firstDestId) setDestId(firstDestId);
+	}, [destId, firstDestId]);
+	useEffect(() => {
+		if (!firstTrackedId) return;
+		setLines(prev => prev.some(line => line.skuId === "")
+			? prev.map(line => line.skuId === "" ? { ...line, skuId: firstTrackedId } : line)
+			: prev);
+	}, [firstTrackedId]);
 
-	const visible = transfers.filter(t => view === "open"
-		? t.status === "created" || t.status === "in_transit"
-		: t.status === "received" || t.status === "canceled");
+	// Consume the create form when an uncertain createTransfer commits on replay.
+	useEffect(() => {
+		if (!lastCommitted || lastCommitted.command.action !== "createTransfer") return;
+		if (!pendingCreateId || lastCommitted.command.input.commandId !== pendingCreateId) return;
+		setPendingCreateId(undefined);
+		setCreating(false);
+		setNote("");
+		setLines([{ id: nextIdRef.current++, skuId: firstTrackedId, quantity: "" }]);
+	}, [lastCommitted]);
+
+	const originActive = activeLocations.some(l => l.locationId === originId);
+	const destChoices = activeLocations.filter(l => l.locationId !== originId);
+	const destActive = destChoices.some(l => l.locationId === destId);
+	const visible = view === "open" ? openTransfers : doneTransfers;
+	const nextCursor = view === "open" ? openNextCursor : doneNextCursor;
+
+	function handleOriginChange(nextOrigin: string) {
+		setOriginId(nextOrigin);
+		setPendingCreateId(undefined);
+		if (nextOrigin === destId) {
+			setDestId(activeLocations.find(l => l.locationId !== nextOrigin)?.locationId ?? "");
+		}
+	}
 
 	function updateLine(id: number, patch: Partial<TransferDraftLine>) {
+		setPendingCreateId(undefined);
 		setLines(prev => prev.map(line => line.id === id ? { ...line, ...patch } : line));
 	}
 	function addLine() {
 		const used = new Set(lines.map(l => l.skuId));
-		const nextSku = tracked.find(r => !used.has(r.skuId))?.skuId ?? tracked[0]?.skuId ?? "";
-		setLines(prev => [...prev, { id: nextId, skuId: nextSku, quantity: "" }]);
-		setNextId(n => n + 1);
+		const nextSku = tracked.find(r => !used.has(r.skuId))?.skuId ?? firstTrackedId;
+		setLines(prev => [...prev, { id: nextIdRef.current++, skuId: nextSku, quantity: "" }]);
 	}
 	function removeLine(id: number) {
 		setLines(prev => prev.length > 1 ? prev.filter(line => line.id !== id) : prev);
-	}
-
-	function effectiveSku(line: TransferDraftLine): string {
-		return tracked.some(r => r.skuId === line.skuId) ? line.skuId : (tracked[0]?.skuId ?? "");
 	}
 
 	async function create() {
 		setError("");
 		let normalizedLines: { skuId: string; quantity: string }[];
 		try {
-			if (!effectiveOrigin || !effectiveDest || effectiveOrigin === effectiveDest) {
+			if (!originId || !destId || !originActive || !destActive || originId === destId) {
 				throw new Error("Choose two different active locations.");
 			}
 			const seen = new Set<string>();
 			normalizedLines = lines.map(line => {
-				const skuId = effectiveSku(line);
-				const row = tracked.find(r => r.skuId === skuId);
-				if (!row) throw new Error("Choose a tracked SKU for every transfer line.");
+				if (!line.skuId) throw new Error("Choose a tracked SKU for every transfer line.");
+				const row = tracked.find(r => r.skuId === line.skuId);
+				if (!row) throw new Error("Selected SKU is no longer tracked. Choose a tracked SKU.");
 				if (seen.has(row.skuId)) throw new Error(`Duplicate SKU ${row.sku}.`);
 				seen.add(row.skuId);
 				const val = quantity(line.quantity.trim(), row.unit);
@@ -86,12 +126,14 @@ export function TransfersView({ rows, locations, transfers, busy, send }: Transf
 			setError((err as Error).message);
 			return;
 		}
+		const commandId = crypto.randomUUID();
+		setPendingCreateId(commandId);
 		const ok = await send({
 			action: "createTransfer",
 			input: {
-				commandId: crypto.randomUUID(),
-				originLocationId: effectiveOrigin,
-				destinationLocationId: effectiveDest,
+				commandId,
+				originLocationId: originId,
+				destinationLocationId: destId,
 				lines: normalizedLines,
 				expectedDispatchDate: dispatchDate,
 				expectedArrivalDate: arrivalDate,
@@ -99,10 +141,10 @@ export function TransfersView({ rows, locations, transfers, busy, send }: Transf
 			},
 		});
 		if (ok) {
+			setPendingCreateId(undefined);
 			setCreating(false);
 			setNote("");
-			setLines([{ id: nextId, skuId: tracked[0]?.skuId ?? "", quantity: "" }]);
-			setNextId(n => n + 1);
+			setLines([{ id: nextIdRef.current++, skuId: firstTrackedId, quantity: "" }]);
 		}
 	}
 
@@ -129,12 +171,14 @@ export function TransfersView({ rows, locations, transfers, busy, send }: Transf
 				<h3>Create stock transfer</h3>
 				<div className="dk-grid-2">
 					<label>From location
-						<select aria-label="From location" value={effectiveOrigin} onChange={e => setOriginId(e.target.value)}>
+						<select aria-label="From location" value={originId} onChange={e => handleOriginChange(e.target.value)}>
+							{originId !== "" && !originActive && <option value={originId} disabled>Unavailable location — choose an active location</option>}
 							{activeLocations.map(loc => <option key={loc.locationId} value={loc.locationId}>{loc.name}</option>)}
 						</select>
 					</label>
 					<label>To location
-						<select aria-label="To location" value={effectiveDest} onChange={e => setDestId(e.target.value)}>
+						<select aria-label="To location" value={destId} onChange={e => { setPendingCreateId(undefined); setDestId(e.target.value); }}>
+							{destId !== "" && !destActive && <option value={destId} disabled>Unavailable location — choose an active location</option>}
 							{destChoices.map(loc => <option key={loc.locationId} value={loc.locationId}>{loc.name}</option>)}
 						</select>
 					</label>
@@ -143,11 +187,12 @@ export function TransfersView({ rows, locations, transfers, busy, send }: Transf
 				</div>
 				<div className="dk-lines">
 					{lines.map((line, index) => {
-						const skuId = effectiveSku(line);
-						const row = tracked.find(r => r.skuId === skuId);
+						const row = tracked.find(r => r.skuId === line.skuId);
+						const missingSku = line.skuId !== "" && !row;
 						return <div className="dk-line" key={line.id}>
 							<label>SKU #{index + 1}
-								<select aria-label={`Transfer SKU ${index + 1}`} value={skuId} onChange={e => updateLine(line.id, { skuId: e.target.value })}>
+								<select aria-label={`Transfer SKU ${index + 1}`} value={line.skuId} onChange={e => updateLine(line.id, { skuId: e.target.value })}>
+									{missingSku && <option value={line.skuId} disabled>Unavailable SKU — choose a tracked SKU</option>}
 									{tracked.map(item => <option key={item.skuId} value={item.skuId}>{item.sku} — {item.displayName} ({unitLabel(item.unit)})</option>)}
 								</select>
 							</label>
@@ -185,5 +230,10 @@ export function TransfersView({ rows, locations, transfers, busy, send }: Transf
 			</tr>)}</tbody>
 		</table></div>
 		{!visible.length && <p>{view === "open" ? "No open transfers." : "No completed transfers yet."}</p>}
+		{nextCursor && <div className="dk-line">
+			<button type="button" disabled={busy || loadingMore} onClick={() => onLoadMore(view)}>
+				{loadingMore ? "Loading…" : "Load more"}
+			</button>
+		</div>}
 	</section>;
 }

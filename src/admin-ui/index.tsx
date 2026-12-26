@@ -71,7 +71,11 @@ export function InventoryAdminApp(props: InventoryAdminProps) {
 }
 
 function Grid({ client, scope, features }: InventoryAdminProps) {
-	const { rows = [], locations, transfers, pending, send, conflict, setConflict, message, setMessage, unknown, retry } = useAdmin(client, scope);
+	const {
+		rows = [], locations, locationsSupported, openTransfers, openNextCursor, doneTransfers, doneNextCursor,
+		transfersSupported, loadingMore, loadMoreTransfers, pending, send, conflict, setConflict,
+		message, setMessage, unknown, retry, lastCommitted,
+	} = useAdmin(client, scope);
 	const [section, setSection] = useState<Section>("stock");
 	const [poSaved, setPoSaved] = useState(() => readPoToggle(scope));
 	const [tab, setTab] = useState(0);
@@ -80,8 +84,8 @@ function Grid({ client, scope, features }: InventoryAdminProps) {
 	const [selected, setSelected] = useState<string>();
 	const [sort, setSort] = useState<{ field: "sku" | "displayName" | "available"; direction: number }>({ field: "displayName", direction: 1 });
 
-	const supportsLocations = typeof client.listLocations === "function";
-	const supportsTransfers = typeof client.listTransfers === "function";
+	const supportsLocations = locationsSupported;
+	const supportsTransfers = transfersSupported;
 	const supportsReceiving = typeof client.receive === "function";
 	const poLocked = features?.purchaseOrders !== undefined;
 	const poEnabled = supportsReceiving && (poLocked ? Boolean(features?.purchaseOrders) : poSaved);
@@ -159,11 +163,13 @@ function Grid({ client, scope, features }: InventoryAdminProps) {
 		</>}
 		{activeSection === "receiving" && <>
 			{notice}
-			<ReceivingView rows={rows} busy={busyAll} send={send} report={setMessage} />
+			<ReceivingView rows={rows} busy={busyAll} send={send} report={setMessage} lastCommitted={lastCommitted} />
 		</>}
 		{activeSection === "transfers" && <>
 			{notice}
-			<TransfersView rows={rows} locations={locations} transfers={transfers} busy={busyAll} send={send} />
+			<TransfersView rows={rows} locations={locations} openTransfers={openTransfers} openNextCursor={openNextCursor}
+				doneTransfers={doneTransfers} doneNextCursor={doneNextCursor} loadingMore={loadingMore}
+				onLoadMore={loadMoreTransfers} busy={busyAll} send={send} lastCommitted={lastCommitted} />
 		</>}
 		{activeSection === "settings" && <>
 			{notice}

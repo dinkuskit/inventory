@@ -1,7 +1,7 @@
 import { z } from "zod";
 import {
 	DEFAULT_DISPLAY, DEFAULT_UNIT, InventoryError, UNIT_OPTIONS, countDelta, quantity, statusByCode,
-	type AdminCommand, type AdminLocationDto, type AdminTransferDto, type CatalogItem, type InventoryAdminClient,
+	type AdminCommand, type AdminLocationDto, type AdminTransferListQuery, type AdminTransferPageDto, type CatalogItem, type InventoryAdminClient,
 	type InventoryErrorCode, type InventoryReceiptDto, type InventoryRowDto,
 } from "../../admin-contract/index.ts";
 import { createExecuteLocationCommand, createListLocations } from "../../application/location-registry.ts";
@@ -20,8 +20,9 @@ import type { InventoryStore, InventoryTransaction } from "../../storage/invento
 import { executeAdjustStockInTransaction, normalizeAdjustStockCommand } from "../stock-adjustment/index.ts";
 import {
 	CANCEL_STOCK_TRANSFER_TYPE, CREATE_STOCK_TRANSFER_TYPE, DISPATCH_STOCK_TRANSFER_TYPE,
-	InvalidStockTransferCommandError, RECEIVE_STOCK_TRANSFER_TYPE, STOCK_TRANSFER_LIST_MAX_LIMIT,
-	createExecuteStockTransferCommand,
+	InvalidStockTransferCommandError, InvalidStockTransferListQueryError, RECEIVE_STOCK_TRANSFER_TYPE,
+	createExecuteStockTransferCommand, decodeStockTransferListCursor, encodeStockTransferListCursor,
+	normalizeReadStockTransferListInput,
 } from "../stock-transfer/index.ts";
 
 const id = z.string().min(1).max(256).refine(s => s.trim() === s);
@@ -358,55 +359,93 @@ export function createInventoryAdmin({ store, siteId, poolId, locationId, return
 			});
 			return { commandId, receiptId };
 		},
-		listTransfers: async (): Promise<AdminTransferDto[]> => {
-			const [openPage, donePage, managed] = await Promise.all([
-				store.listStockTransfers({ poolId, view: "open", limit: STOCK_TRANSFER_LIST_MAX_LIMIT }),
-				store.listStockTransfers({ poolId, view: "done", limit: STOCK_TRANSFER_LIST_MAX_LIMIT }),
-				store.listManagedSkus({ poolId }),
-			]);
-			const skuById = new Map(managed.map(sku => [sku.inventorySkuId, sku]));
-			return [...openPage.rows, ...donePage.rows].map(({ transfer, origin, destination }) => ({
-				transferId: transfer.transferId,
-				reference: transfer.reference,
-				status: transfer.status,
-				version: transfer.version,
-				originLocationId: transfer.originLocationId,
-				originName: origin.name,
-				destinationLocationId: transfer.destinationLocationId,
-				destinationName: destination.name,
-				expectedDispatchDate: transfer.expectedDispatchDate,
-				expectedArrivalDate: transfer.expectedArrivalDate,
-				dispatchedDate: transfer.dispatchedDate,
-				receivedDate: transfer.receivedDate,
-				note: transfer.note,
-				lines: transfer.lines.map(line => {
-					const found = skuById.get(line.skuId);
-					return {
-						skuId: line.skuId,
-						sku: found?.sku ?? line.skuId,
-						displayName: found?.displayName ?? line.skuId,
-						unit: line.quantity.unit,
-						quantity: line.quantity.value,
-					};
+		listTransfers: async (rawQuery?: AdminTransferListQuery): Promise<AdminTransferPageDto> => {
+			let normalized;
+			let after;
+			try {
+				normalized = normalizeReadStockTransferListInput({
+					poolId,
+					view: rawQuery?.view ?? "open",
+					scope: { kind: "all_locations" },
+					...(rawQuery?.limit !== undefined ? { limit: rawQuery.limit } : {}),
+					...(rawQuery?.cursor !== undefined ? { cursor: rawQuery.cursor } : {}),
+				});
+				after = normalized.cursor === undefined
+					? undefined
+					: decodeStockTransferListCursor(normalized.cursor, normalized);
+			} catch (error) {
+				if (error instanceof InvalidStockTransferListQueryError) throw new InventoryError("VALIDATION", error.message);
+				throw error;
+			}
+			const [stored, skuCatalog] = await Promise.all([
+				store.listStockTransfers({
+					poolId,
+					view: normalized.view,
+					limit: normalized.limit + 1,
+					...(after === undefined ? {} : { after }),
 				}),
-			}));
+				store.runTransaction(poolId, tx => tx.admin.skus()),
+			]);
+			const hasMore = stored.rows.length > normalized.limit;
+			const page = stored.rows.slice(0, normalized.limit);
+			const last = hasMore ? page.at(-1) : undefined;
+			const skuById = new Map(skuCatalog.map(sku => [sku.skuId, sku]));
+			return {
+				rows: page.map(({ transfer, origin, destination }) => ({
+					transferId: transfer.transferId,
+					reference: transfer.reference,
+					status: transfer.status,
+					version: transfer.version,
+					originLocationId: transfer.originLocationId,
+					originName: origin.name,
+					destinationLocationId: transfer.destinationLocationId,
+					destinationName: destination.name,
+					expectedDispatchDate: transfer.expectedDispatchDate,
+					expectedArrivalDate: transfer.expectedArrivalDate,
+					dispatchedDate: transfer.dispatchedDate,
+					receivedDate: transfer.receivedDate,
+					note: transfer.note,
+					lines: transfer.lines.map(line => {
+						const found = skuById.get(line.skuId);
+						return {
+							skuId: line.skuId,
+							sku: found?.sku ?? line.skuId,
+							displayName: found?.displayName ?? line.skuId,
+							unit: line.quantity.unit,
+							quantity: line.quantity.value,
+						};
+					}),
+				})),
+				nextCursor: last === undefined ? null : encodeStockTransferListCursor(normalized, last.position),
+			};
 		},
 		createTransfer: async raw => {
 			const parsed = parseAdminInput("createTransfer", raw);
+			const { stored, skuCatalog } = await store.runTransaction(poolId, tx => ({
+				stored: tx.getCommand(parsed.commandId),
+				skuCatalog: tx.admin.skus(),
+			}));
+			const skuById = new Map(skuCatalog.map(sku => [sku.skuId, sku]));
 			if (parsed.originLocationId === returnsId || parsed.destinationLocationId === returnsId) {
+				if (stored) throw new InventoryError("VALIDATION", "Command ID already used.");
 				throw new InventoryError("VALIDATION", "Transfers can only move stock between fulfillment locations.");
 			}
 			if (parsed.originLocationId === parsed.destinationLocationId) {
+				if (stored) throw new InventoryError("VALIDATION", "Command ID already used.");
 				throw new InventoryError("VALIDATION", "Origin and destination locations must differ.");
 			}
-			const managed = await store.listManagedSkus({ poolId });
-			const skuById = new Map(managed.map(sku => [sku.inventorySkuId, sku]));
 			const seen = new Set<string>();
 			const lines = parsed.lines.map(line => {
 				if (seen.has(line.skuId)) throw new InventoryError("VALIDATION", "Duplicate SKU in transfer lines.");
 				seen.add(line.skuId);
 				const found = skuById.get(line.skuId);
-				if (!found) throw new InventoryError("NOT_FOUND", "Transfer SKU is not tracked.");
+				if (!found) {
+					if (stored) throw new InventoryError("VALIDATION", "Command ID already used.");
+					throw new InventoryError("NOT_FOUND", "Transfer SKU is not tracked.");
+				}
+				if (!found.active && !stored) {
+					throw new InventoryError("NOT_FOUND", "Transfer SKU is not tracked.");
+				}
 				const value = quantity(line.quantity, found.unit);
 				if (compareExactDecimal(value, "0") <= 0) throw new InventoryError("VALIDATION", "Enter a positive transfer quantity.");
 				return { skuId: line.skuId, quantity: { value, unit: found.unit } };

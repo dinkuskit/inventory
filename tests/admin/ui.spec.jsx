@@ -221,7 +221,17 @@ describe("progressive disclosure: Settings, Batch Receiving, and Multi-Location 
 				locations = locations.map(l => l.locationId === locationId ? { ...l, status: "active", version: String(Number(l.version) + 1) } : l);
 				return { commandId, receiptId: "loc-r" };
 			}),
-			listTransfers: vi.fn(async () => transfers),
+			listTransfers: vi.fn(async (query = {}) => {
+				const view = query.view ?? "open";
+				const filtered = transfers.filter(t => view === "open"
+					? t.status === "created" || t.status === "in_transit"
+					: t.status === "received" || t.status === "canceled");
+				const start = query.cursor ? Number(query.cursor) : 0;
+				const limit = query.limit ?? 50;
+				const slice = filtered.slice(start, start + limit);
+				const nextCursor = start + limit < filtered.length ? String(start + limit) : null;
+				return { rows: slice, nextCursor };
+			}),
 			createTransfer: vi.fn(async ({ commandId, originLocationId, destinationLocationId, lines: tLines, expectedDispatchDate, expectedArrivalDate, note }) => {
 				const origin = locations.find(l => l.locationId === originLocationId);
 				const dest = locations.find(l => l.locationId === destinationLocationId);
@@ -383,5 +393,117 @@ describe("progressive disclosure: Settings, Batch Receiving, and Multi-Location 
 		expect(fullClient.cancelTransfer).toHaveBeenCalledWith(expect.objectContaining({ transferId: "tr-2", expectedVersion: "1" }));
 		await click("Completed");
 		expect(find("tbody").textContent).toContain("Canceled");
+	});
+
+	it("keeps stock loading when optional location/transfer endpoints return 404", async () => {
+		const minimalHttpClient = {
+			...client,
+			listLocations: vi.fn(async () => { throw new InventoryError("NOT_FOUND", "Unknown inventory route."); }),
+			listTransfers: vi.fn(async () => { throw new InventoryError("NOT_FOUND", "Unknown inventory route."); }),
+		};
+		await act(async () => root.render(<InventoryAdminApp client={minimalHttpClient} scope="legacy-host" />));
+		expect(find("tbody").textContent).toContain("MUG");
+		expect(find("tbody").textContent).toContain("BAG");
+		expect(find("[role=status]")).toBeNull();
+		expect(button("Settings")).toBeUndefined();
+		expect(button("Transfers")).toBeUndefined();
+	});
+
+	it("consumes delivery and transfer drafts after Retry original command succeeds", async () => {
+		await mountFull({ purchaseOrders: true });
+		await click("Receiving");
+		await selectValue(label("Entry mode 1"), "packs");
+		await type(label("Packs 1"), "3");
+		await type(label("Units per pack 1"), "12");
+		await click("+ Add SKU line");
+		await type(label("Receive quantity 2"), "2.5");
+
+		// Line 1 fails with unknown transport error -> fenced in sessionStorage
+		fullClient.receive.mockRejectedValueOnce(new TypeError("disconnected"));
+		await click("Receive delivery");
+		expect(fullClient.receive).toHaveBeenCalledTimes(1);
+		expect(button("Retry original command")).toBeDefined();
+
+		// Retry original command replays exact commandId and consumes Line 1 so only Line 2 remains
+		await click("Retry original command");
+		expect(fullClient.receive).toHaveBeenCalledTimes(2);
+		expect(fullClient.receive.mock.calls[0][0]).toEqual(fullClient.receive.mock.calls[1][0]);
+		expect(label("Receive SKU 1").value).toBe("two");
+		expect(label("Receive SKU 2")).toBeNull();
+
+		// Same replay reconciliation for createTransfer
+		await click("Settings");
+		await type(label("New location name"), "North Annex");
+		await click("+ Add location");
+		await click("Transfers");
+		await click("+ New transfer");
+		await type(label("Transfer quantity 1"), "4");
+		fullClient.createTransfer.mockRejectedValueOnce(new TypeError("timeout"));
+		await click("Create transfer");
+		expect(fullClient.createTransfer).toHaveBeenCalledTimes(1);
+		expect(button("Retry original command")).toBeDefined();
+		await click("Retry original command");
+		expect(fullClient.createTransfer).toHaveBeenCalledTimes(2);
+		expect(fullClient.createTransfer.mock.calls[0][0]).toEqual(fullClient.createTransfer.mock.calls[1][0]);
+		// Form closed automatically after recovered creation
+		expect(button("+ New transfer")).toBeDefined();
+		expect(find("tbody").textContent).toContain("ST-0001");
+	});
+
+	it("preserves missing SKU identity as invalid instead of substituting another SKU", async () => {
+		await mountFull({ purchaseOrders: true });
+		await click("Receiving");
+		await type(label("Receive quantity 1"), "5");
+
+		// Simulate another admin untracking MUG before submit
+		fullClient.receive.mockRejectedValueOnce(new InventoryError("NOT_FOUND", "SKU is not tracked."));
+		rows = [bag, cup];
+		await click("Receive delivery");
+		expect(label("Receive SKU 1").value).toBe("one");
+		expect(find("select").textContent).toContain("Unavailable SKU");
+
+		// Re-submitting refuses instead of receiving 5 into BAG
+		await click("Receive delivery");
+		expect(find("[role=alert]").textContent).toContain("no longer tracked");
+		expect(fullClient.receive).toHaveBeenCalledTimes(1);
+	});
+
+	it("loads subsequent transfer pages via Load more", async () => {
+		await mountFull();
+		locations = [
+			...locations,
+			{ locationId: "loc-2", name: "West Depot", status: "active", version: "1", primary: false },
+		];
+		transfers = [
+			{
+				transferId: "tr-1", reference: "ST-0001", status: "created", version: "1",
+				originLocationId: "loc-main", originName: "Main Warehouse",
+				destinationLocationId: "loc-2", destinationName: "West Depot",
+				expectedDispatchDate: "2026-06-01", expectedArrivalDate: "2026-06-02",
+				dispatchedDate: null, receivedDate: null, note: null,
+				lines: [{ skuId: "one", sku: "MUG", displayName: "Ceramic Pour-Over", unit: "each", quantity: "1" }],
+			},
+			{
+				transferId: "tr-2", reference: "ST-0002", status: "created", version: "1",
+				originLocationId: "loc-main", originName: "Main Warehouse",
+				destinationLocationId: "loc-2", destinationName: "West Depot",
+				expectedDispatchDate: "2026-06-02", expectedArrivalDate: "2026-06-03",
+				dispatchedDate: null, receivedDate: null, note: null,
+				lines: [{ skuId: "one", sku: "MUG", displayName: "Ceramic Pour-Over", unit: "each", quantity: "2" }],
+			},
+		];
+		fullClient.listTransfers.mockImplementation(async (query = {}) => {
+			if ((query.view ?? "open") === "done") return { rows: [], nextCursor: null };
+			if (!query.cursor) return { rows: [transfers[0]], nextCursor: "page-2" };
+			return { rows: [transfers[1]], nextCursor: null };
+		});
+		await act(async () => root.render(<InventoryAdminApp client={fullClient} scope="paged" />));
+		await click("Transfers");
+		expect(find("tbody").textContent).toContain("ST-0001");
+		expect(find("tbody").textContent).not.toContain("ST-0002");
+		await click("Load more");
+		expect(find("tbody").textContent).toContain("ST-0001");
+		expect(find("tbody").textContent).toContain("ST-0002");
+		expect(button("Load more")).toBeUndefined();
 	});
 });

@@ -102,6 +102,15 @@ export type AdminTransferDto = {
 	note: string | null;
 	lines: AdminTransferLineDto[];
 };
+export type AdminTransferListQuery = {
+	view?: "open" | "done";
+	cursor?: string;
+	limit?: number;
+};
+export type AdminTransferPageDto = {
+	rows: AdminTransferDto[];
+	nextCursor: string | null;
+};
 
 export type Versioned = { commandId: string; skuId: string; expectedVersion: string };
 export type TransferActionInput = { commandId: string; transferId: string; expectedVersion: string };
@@ -149,7 +158,7 @@ export interface InventoryAdminClient {
 	renameLocation?(input: AdminInputs["renameLocation"]): Promise<AdminAck>;
 	archiveLocation?(input: AdminInputs["archiveLocation"]): Promise<AdminAck>;
 	restoreLocation?(input: AdminInputs["restoreLocation"]): Promise<AdminAck>;
-	listTransfers?(): Promise<AdminTransferDto[]>;
+	listTransfers?(query?: AdminTransferListQuery): Promise<AdminTransferPageDto>;
 	createTransfer?(input: AdminInputs["createTransfer"]): Promise<TransferAck>;
 	dispatchTransfer?(input: AdminInputs["dispatchTransfer"]): Promise<AdminAck>;
 	receiveTransfer?(input: AdminInputs["receiveTransfer"]): Promise<AdminAck>;

@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { compareExactDecimal } from "../../service/src/domain/exact-decimal.ts";
 import { packQuantity, quantity, unitLabel, type InventoryRowDto } from "../../service/src/admin-contract/index.ts";
-import type { Send } from "./use-admin.ts";
+import type { CommittedCommand, Send } from "./use-admin.ts";
 
 type ReceiveLine = {
 	id: number;
@@ -10,6 +10,7 @@ type ReceiveLine = {
 	qty: string;
 	packs: string;
 	perPack: string;
+	pendingCommandId?: string;
 };
 
 type ReceivingProps = {
@@ -17,6 +18,7 @@ type ReceivingProps = {
 	busy: boolean;
 	send: Send;
 	report: (message: string) => void;
+	lastCommitted?: CommittedCommand;
 };
 
 function makeLine(id: number, skuId = ""): ReceiveLine {
@@ -29,29 +31,49 @@ function previewTotal(line: ReceiveLine, row?: InventoryRowDto): string | null {
 	catch { return null; }
 }
 
-export function ReceivingView({ rows, busy, send, report }: ReceivingProps) {
+export function ReceivingView({ rows, busy, send, report, lastCommitted }: ReceivingProps) {
 	const tracked = rows.filter((row): row is InventoryRowDto & { skuId: string } => !!row.skuId);
-	const [nextId, setNextId] = useState(2);
+	const firstTrackedId = tracked[0]?.skuId ?? "";
+	const nextIdRef = useRef(2);
 	const [poRef, setPoRef] = useState("");
 	const [supplierNote, setSupplierNote] = useState("");
-	const [lines, setLines] = useState<ReceiveLine[]>([makeLine(1, tracked[0]?.skuId ?? "")]);
+	const [lines, setLines] = useState<ReceiveLine[]>([makeLine(1, firstTrackedId)]);
 	const [error, setError] = useState("");
 
+	// Initialize only empty lines on first load; never silently replace a previously bound SKU identity.
+	useEffect(() => {
+		if (!firstTrackedId) return;
+		setLines(prev => prev.some(line => line.skuId === "")
+			? prev.map(line => line.skuId === "" ? { ...line, skuId: firstTrackedId } : line)
+			: prev);
+	}, [firstTrackedId]);
+
+	// Consume a line automatically when its original command replays and commits via Retry original command.
+	useEffect(() => {
+		if (!lastCommitted || lastCommitted.command.action !== "receive") return;
+		const committedId = lastCommitted.command.input.commandId;
+		if (!lines.some(line => line.pendingCommandId === committedId)) return;
+		const remaining = lines.filter(line => line.pendingCommandId !== committedId);
+		if (remaining.length > 0) {
+			setLines(remaining);
+			return;
+		}
+		const id = nextIdRef.current++;
+		setPoRef("");
+		setSupplierNote("");
+		setLines([makeLine(id, firstTrackedId)]);
+	}, [lastCommitted]);
+
 	function update(id: number, patch: Partial<ReceiveLine>) {
-		setLines(prev => prev.map(line => line.id === id ? { ...line, ...patch } : line));
+		setLines(prev => prev.map(line => line.id === id ? { ...line, ...patch, pendingCommandId: undefined } : line));
 	}
 	function addLine() {
 		const used = new Set(lines.map(l => l.skuId));
-		const nextSku = tracked.find(row => !used.has(row.skuId))?.skuId ?? tracked[0]?.skuId ?? "";
-		setLines(prev => [...prev, makeLine(nextId, nextSku)]);
-		setNextId(n => n + 1);
+		const nextSku = tracked.find(row => !used.has(row.skuId))?.skuId ?? firstTrackedId;
+		setLines(prev => [...prev, makeLine(nextIdRef.current++, nextSku)]);
 	}
 	function removeLine(id: number) {
 		setLines(prev => prev.length > 1 ? prev.filter(line => line.id !== id) : prev);
-	}
-
-	function effectiveSku(line: ReceiveLine): string {
-		return tracked.some(r => r.skuId === line.skuId) ? line.skuId : (tracked[0]?.skuId ?? "");
 	}
 
 	async function submit() {
@@ -61,9 +83,9 @@ export function ReceivingView({ rows, busy, send, report }: ReceivingProps) {
 		try {
 			if (!tracked.length) throw new Error("Track at least one SKU before receiving stock.");
 			for (const line of lines) {
-				const skuId = effectiveSku(line);
-				const row = tracked.find(r => r.skuId === skuId);
-				if (!row) throw new Error("Choose a tracked SKU for every line.");
+				if (!line.skuId) throw new Error("Choose a tracked SKU for every line.");
+				const row = tracked.find(r => r.skuId === line.skuId);
+				if (!row) throw new Error("Selected SKU is no longer tracked. Choose a tracked SKU.");
 				if (seen.has(row.skuId)) throw new Error(`Duplicate SKU ${row.sku}. Combine quantities into one line.`);
 				seen.add(row.skuId);
 				let total: string;
@@ -85,10 +107,12 @@ export function ReceivingView({ rows, busy, send, report }: ReceivingProps) {
 		let received = 0;
 		const completedIds = new Set<number>();
 		for (const item of prepared) {
+			const commandId = crypto.randomUUID();
+			setLines(prev => prev.map(line => line.id === item.lineId ? { ...line, pendingCommandId: commandId } : line));
 			const ok = await send({
 				action: "receive",
 				input: {
-					commandId: crypto.randomUUID(),
+					commandId,
 					skuId: item.row.skuId,
 					expectedVersion: item.row.version,
 					quantity: item.total,
@@ -104,8 +128,7 @@ export function ReceivingView({ rows, busy, send, report }: ReceivingProps) {
 		}
 		setPoRef("");
 		setSupplierNote("");
-		setLines([makeLine(nextId, tracked[0]?.skuId ?? "")]);
-		setNextId(n => n + 1);
+		setLines([makeLine(nextIdRef.current++, firstTrackedId)]);
 		report(`Received ${received} ${received === 1 ? "line" : "lines"}.`);
 	}
 
@@ -122,13 +145,14 @@ export function ReceivingView({ rows, busy, send, report }: ReceivingProps) {
 				</div>
 				<div className="dk-lines">
 					{lines.map((line, index) => {
-						const skuId = effectiveSku(line);
-						const row = tracked.find(r => r.skuId === skuId);
+						const row = tracked.find(r => r.skuId === line.skuId);
+						const missingSku = line.skuId !== "" && !row;
 						const total = previewTotal(line, row);
 						return <div className="dk-card" key={line.id}>
 							<div className="dk-line">
 								<label>SKU #{index + 1}
-									<select aria-label={`Receive SKU ${index + 1}`} value={skuId} onChange={e => update(line.id, { skuId: e.target.value })}>
+									<select aria-label={`Receive SKU ${index + 1}`} value={line.skuId} onChange={e => update(line.id, { skuId: e.target.value })}>
+										{missingSku && <option value={line.skuId} disabled>Unavailable SKU — choose a tracked SKU</option>}
 										{tracked.map(item => <option key={item.skuId} value={item.skuId}>{item.sku} — {item.displayName} ({unitLabel(item.unit)})</option>)}
 									</select>
 								</label>

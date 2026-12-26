@@ -48,38 +48,128 @@ function targetId(command: AdminCommand): string {
 	return command.action;
 }
 
+function appendUnique(existing: AdminTransferDto[], incoming: AdminTransferDto[]): AdminTransferDto[] {
+	const seen = new Set(existing.map(t => t.transferId));
+	const merged = [...existing];
+	for (const item of incoming) {
+		if (!seen.has(item.transferId)) {
+			seen.add(item.transferId);
+			merged.push(item);
+		}
+	}
+	return merged;
+}
+
 export type Send = (command: AdminCommand) => Promise<boolean>;
 export type Conflict = { command: AdminCommand; row: InventoryRowDto };
+export type CommittedCommand = { command: AdminCommand; seq: number };
 
 /** Serialize writes and their reads. An ambiguous result fences the queue until exact replay. */
 export function useAdmin(client: InventoryAdminClient, scope: string) {
 	const key = `dk-inv:v1:${scope}`;
 	const [rows, setRows] = useState<InventoryRowDto[]>();
 	const [locations, setLocations] = useState<AdminLocationDto[]>([]);
-	const [transfers, setTransfers] = useState<AdminTransferDto[]>([]);
+	const [locationsSupported, setLocationsSupported] = useState(() => typeof client.listLocations === "function");
+	const [openTransfers, setOpenTransfers] = useState<AdminTransferDto[]>([]);
+	const [openNextCursor, setOpenNextCursor] = useState<string | null>(null);
+	const [doneTransfers, setDoneTransfers] = useState<AdminTransferDto[]>([]);
+	const [doneNextCursor, setDoneNextCursor] = useState<string | null>(null);
+	const [transfersSupported, setTransfersSupported] = useState(() => typeof client.listTransfers === "function");
+	const [loadingMore, setLoadingMore] = useState(false);
 	const [pending, setPending] = useState<string[]>([]);
 	const [message, setMessage] = useState("");
 	const [conflict, setConflict] = useState<Conflict>();
 	const [unknown, setUnknown] = useState<AdminCommand>();
+	const [lastCommitted, setLastCommitted] = useState<CommittedCommand>();
 	const queue = useRef(Promise.resolve());
 	const blocked = useRef(false);
 	const mounted = useRef(false);
+	const seqRef = useRef(0);
+	const locationsCapRef = useRef(typeof client.listLocations === "function");
+	const transfersCapRef = useRef(typeof client.listTransfers === "function");
 
 	async function refresh(live = true) {
-		const [state, locs, xfers] = await Promise.all([
-			client.getState(),
-			client.listLocations ? client.listLocations() : Promise.resolve<AdminLocationDto[]>([]),
-			client.listTransfers ? client.listTransfers() : Promise.resolve<AdminTransferDto[]>([]),
-		]);
+		const state = await client.getState();
 		if (!live || !mounted.current) return;
 		setRows(state.rows);
-		setLocations(locs);
-		setTransfers(xfers);
+
+		const optionalTasks: Promise<void>[] = [];
+		if (locationsCapRef.current && client.listLocations) {
+			optionalTasks.push(
+				client.listLocations().then(
+					locs => {
+						if (!live || !mounted.current) return;
+						setLocations(locs);
+					},
+					error => {
+						if (!live || !mounted.current) return;
+						if (error instanceof InventoryError && error.code === "NOT_FOUND") {
+							locationsCapRef.current = false;
+							setLocationsSupported(false);
+							setLocations([]);
+						}
+					},
+				),
+			);
+		}
+		if (transfersCapRef.current && client.listTransfers) {
+			const list = client.listTransfers;
+			optionalTasks.push(
+				Promise.all([list({ view: "open" }), list({ view: "done" })]).then(
+					([openPage, donePage]) => {
+						if (!live || !mounted.current) return;
+						setOpenTransfers(openPage.rows);
+						setOpenNextCursor(openPage.nextCursor);
+						setDoneTransfers(donePage.rows);
+						setDoneNextCursor(donePage.nextCursor);
+					},
+					error => {
+						if (!live || !mounted.current) return;
+						if (error instanceof InventoryError && error.code === "NOT_FOUND") {
+							transfersCapRef.current = false;
+							setTransfersSupported(false);
+							setOpenTransfers([]);
+							setOpenNextCursor(null);
+							setDoneTransfers([]);
+							setDoneNextCursor(null);
+						}
+					},
+				),
+			);
+		}
+		await Promise.all(optionalTasks);
+	}
+
+	async function loadMoreTransfers(view: "open" | "done") {
+		if (!transfersCapRef.current || !client.listTransfers || loadingMore) return;
+		const cursor = view === "open" ? openNextCursor : doneNextCursor;
+		if (!cursor) return;
+		setLoadingMore(true);
+		try {
+			const page = await client.listTransfers({ view, cursor });
+			if (!mounted.current) return;
+			if (view === "open") {
+				setOpenTransfers(prev => appendUnique(prev, page.rows));
+				setOpenNextCursor(page.nextCursor);
+			} else {
+				setDoneTransfers(prev => appendUnique(prev, page.rows));
+				setDoneNextCursor(page.nextCursor);
+			}
+		} catch (error) {
+			if (!mounted.current) return;
+			setMessage(error instanceof InventoryError ? error.message : "Could not load more transfers.");
+		} finally {
+			if (mounted.current) setLoadingMore(false);
+		}
 	}
 
 	useEffect(() => {
 		let live = true;
 		mounted.current = true;
+		locationsCapRef.current = typeof client.listLocations === "function";
+		transfersCapRef.current = typeof client.listTransfers === "function";
+		setLocationsSupported(locationsCapRef.current);
+		setTransfersSupported(transfersCapRef.current);
 		try {
 			const saved = sessionStorage.getItem(key);
 			if (saved) {
@@ -137,6 +227,8 @@ export function useAdmin(client: InventoryAdminClient, scope: string) {
 			}
 			sessionStorage.removeItem(key);
 			setUnknown(undefined);
+			seqRef.current += 1;
+			setLastCommitted({ command, seq: seqRef.current });
 			setMessage("Saved");
 			try { await refresh(); }
 			catch { setMessage("Saved. Reload to see the latest counts."); }
@@ -151,5 +243,9 @@ export function useAdmin(client: InventoryAdminClient, scope: string) {
 		blocked.current = false;
 		void send(unknown);
 	}
-	return { rows, locations, transfers, pending, send, conflict, setConflict, message, setMessage, unknown, retry };
+	return {
+		rows, locations, locationsSupported, openTransfers, openNextCursor, doneTransfers, doneNextCursor,
+		transfersSupported, loadingMore, loadMoreTransfers, pending, send, conflict, setConflict,
+		message, setMessage, unknown, retry, lastCommitted,
+	};
 }

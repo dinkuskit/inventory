@@ -7,11 +7,29 @@ export function createAdminHandler(authorize: (request: Request) => Promise<Inve
 		const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
 		try {
 			const client = await authorize(request);
-			const path = new URL(request.url).pathname;
+			const url = new URL(request.url);
+			const path = url.pathname;
 			if (request.method === "GET") {
 				if (path === "/v1/state") return json(await client.getState());
 				if (path === "/v1/locations" && client.listLocations) return json(await client.listLocations());
-				if (path === "/v1/transfers" && client.listTransfers) return json(await client.listTransfers());
+				if (path === "/v1/transfers" && client.listTransfers) {
+					const viewParam = url.searchParams.get("view");
+					if (viewParam !== null && viewParam !== "open" && viewParam !== "done") {
+						throw new InventoryError("VALIDATION", "Invalid transfer view.");
+					}
+					const limitParam = url.searchParams.get("limit");
+					let limit: number | undefined;
+					if (limitParam !== null) {
+						if (!/^\d+$/u.test(limitParam)) throw new InventoryError("VALIDATION", "Invalid transfer limit.");
+						limit = Number(limitParam);
+					}
+					const cursor = url.searchParams.get("cursor") ?? undefined;
+					return json(await client.listTransfers({
+						...(viewParam ? { view: viewParam } : {}),
+						...(cursor !== undefined ? { cursor } : {}),
+						...(limit !== undefined ? { limit } : {}),
+					}));
+				}
 				const match = /^\/v1\/skus\/([^/]+)\/receipts$/u.exec(path);
 				if (match) return json(await client.getReceipts(decodeURIComponent(match[1])));
 			}

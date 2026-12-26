@@ -195,8 +195,17 @@ export type ActiveLocationBalanceSnapshot = Readonly<{
 	balance: BalanceRecord | null;
 }>;
 
+export type SkuAdminCatalogEntry = Readonly<{
+	skuId: string;
+	sku: string;
+	displayName: string;
+	unit: import("../admin-contract/index.ts").Unit;
+	active: boolean;
+}>;
+
 export interface SkuAdminStorage {
 	rows(locationId: string, returnsId: string, skuId?: string): import("../admin-contract/index.ts").InventoryRowDto[];
+	skus(): SkuAdminCatalogEntry[];
 	history(skuId: string): (InventoryStockReceiptV2 | import("../domain/sku-admin.ts").SkuAdminReceipt)[];
 	blockers(skuId: string, locationId: string, returnsId: string): { held: boolean; moving: boolean; elsewhere: boolean };
 	display(skuId: string, display: import("../admin-contract/index.ts").DisplaySettings): void;

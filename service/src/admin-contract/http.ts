@@ -48,7 +48,14 @@ export function createHttpAdminClient(send: (path: string, init: RequestInit) =>
 		renameLocation: input => post("locations/rename", input) as ReturnType<NonNullable<InventoryAdminClient["renameLocation"]>>,
 		archiveLocation: input => post("locations/archive", input) as ReturnType<NonNullable<InventoryAdminClient["archiveLocation"]>>,
 		restoreLocation: input => post("locations/restore", input) as ReturnType<NonNullable<InventoryAdminClient["restoreLocation"]>>,
-		listTransfers: () => call("transfers") as ReturnType<NonNullable<InventoryAdminClient["listTransfers"]>>,
+		listTransfers: query => {
+			const params = new URLSearchParams();
+			if (query?.view) params.set("view", query.view);
+			if (query?.cursor) params.set("cursor", query.cursor);
+			if (query?.limit !== undefined) params.set("limit", String(query.limit));
+			const qs = params.toString();
+			return call(qs ? `transfers?${qs}` : "transfers") as ReturnType<NonNullable<InventoryAdminClient["listTransfers"]>>;
+		},
 		createTransfer: async input => {
 			const ack = await post("transfers/create", input);
 			if (typeof ack.transferId !== "string" || !ack.transferId || typeof ack.reference !== "string") {
