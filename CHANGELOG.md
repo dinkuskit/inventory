@@ -1,5 +1,11 @@
 # @dinkuskit/inventory
 
+## 0.1.1
+
+### Patch Changes
+
+- [#116](https://github.com/dinkuskit/inventory/pull/116) [`79c501c`](https://github.com/dinkuskit/inventory/commit/79c501ca4241bdab7135e9330628b2742f93a331) Thanks [@saariuslystoned](https://github.com/saariuslystoned)! - Clarify how to install the Inventory beta and add project and issue links to the npm package.
+
 ## 0.1.0
 
 ### Minor Changes
