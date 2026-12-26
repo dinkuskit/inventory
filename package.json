@@ -48,6 +48,11 @@
     "type": "git",
     "url": "git+https://github.com/dinkuskit/inventory.git"
   },
+  "homepage": "https://github.com/dinkuskit/inventory#readme",
+  "bugs": {
+    "url": "https://github.com/dinkuskit/inventory/issues"
+  },
+  "keywords": ["emdash", "emdash-plugin", "dinkuskit", "inventory", "stock-management"],
   "publishConfig": {
     "access": "public"
   },
@@ -115,14 +120,5 @@
     "typescript": "7.0.2",
     "vitest": "4.1.11",
     "zod": "4.5.4"
-  },
-  "overrides": {
-    "astro": "7.2.9",
-    "@astrojs/react": "6.0.4",
-    "vite": {
-      ".": "8.2.2",
-      "rolldown": "1.2.6"
-    },
-    "@codemirror/language": "6.12.4"
   }
 }

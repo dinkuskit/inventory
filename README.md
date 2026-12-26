@@ -4,8 +4,8 @@
 
 The inventory ledger for EmDash sites: tenant/site-scoped SKU and variant
 identity, explicit locations, immutable movement receipts, reservations, and
-operator-visible exceptions. Package: `@dinkuskit/inventory` (not yet
-published), with a first-class `dinkus-inventory` CLI.
+operator-visible exceptions. The `@dinkuskit/inventory` npm package includes
+the EmDash plugin and the `dinkus-inventory` CLI.
 
 Dinkuskit Inventory is one product with one ledger. Its product contracts live
 in [docs/CHARTER.md](docs/CHARTER.md).
@@ -43,7 +43,12 @@ Kit views. The grid, inline counts, display editor, linked reverts and archive
 controls are not embedded in those views; #108 tracks host integration and
 follow-up warehouse screens.
 
-## Install type
+## Install the beta
+
+Install the prerelease with `npm install @dinkuskit/inventory@beta`. The npm
+`beta` tag points to `0.1.0-beta.2`; `latest` still points to `0.0.0`, which
+reserves the package name. In the EmDash Registry, the beta plugin is
+`dinkus-inventory-beta`.
 
 See [what ships and where it runs](https://dinkuskit.com/docs/developers/contribute#what-ships-and-where-it-runs)
 for the boundaries between Registry plugins, hosted services, the template,
@@ -59,16 +64,17 @@ offer features the Registry build lacks, except temporary gaps listed here with
 the work that closes them. The project owner set this rule on 2026-10-08.
 
 Inventory's plugin is the sandboxed Block Kit plugin at the root of this
-repository, backed by the hosted Inventory service in `service/`. It is not
-yet installable or published; Status below says what remains. It has no native
-entry and no native-only features.
+repository. Installing the plugin does not deploy the Inventory service in
+`service/`. For each deployment, verify the Registry publisher identity and
+make sure the plugin's declared hosts match the account and Inventory
+endpoints. See [release setup](docs/RELEASING.md#one-time-setup-owner).
 
 ## v1 boundary
 
 - Built for EmDash: a platform-neutral inventory kernel plus one generic
   standard-format sandboxed EmDash plugin with a real host-rendered Block Kit
-  admin GUI. v1 has to prove that same artifact in SmokyClub, with no
-  storefront-shaped base code or site-specific plugin fork.
+  admin GUI. The same plugin artifact must work on a real store without
+  storefront-specific code or a site-specific fork.
 - Canonical production truth lives behind an Inventory-owned service. The
   Cloudflare adapter uses one SQLite-backed Durable Object per physical pool;
   every site and location mapped to that pool shares the same ledger.
@@ -96,11 +102,9 @@ entry and no native-only features.
 
 ## Status
 
-The public contracts remain the source of product truth: grilled decisions live in
-[docs/CHARTER.md](docs/CHARTER.md), the command semantics live in
-[docs/COMMAND-RECEIPT-CONTRACT.md](docs/COMMAND-RECEIPT-CONTRACT.md), and the
-planned operator/agent surface lives in [docs/CLI-SPEC.md](docs/CLI-SPEC.md).
-The durable decision ledger is under `.grilltrack/`.
+See the [charter](docs/CHARTER.md) for product scope, the
+[command and receipt contract](docs/COMMAND-RECEIPT-CONTRACT.md) for mutation
+semantics, and the [CLI specification](docs/CLI-SPEC.md) for operator commands.
 
 The first executable kernel checkpoint implements one `Set opening balance`
 command and its platform-neutral preview/confirmation boundary. Preview has no
@@ -263,11 +267,6 @@ claim. Inventory mutations are not remotely exposed, no
 storefront traffic is bound, and no physical stock cutover has happened.
 The `dinkus-inventory` CLI calls the hosted API. See "Implementation status"
 in [docs/CLI-SPEC.md](docs/CLI-SPEC.md) for its coverage.
-
-The initial npm package (`0.0.0`) reserves the name for trusted publishing.
-The plugin uses `dinkuskit.com` for accounts and `inventory.dinkuskit.com` for
-Inventory. Hosted Connect requires the service to be deployed at that address.
-[docs/RELEASING.md](docs/RELEASING.md) lists that setup and the release steps.
 
 Development is pinned to exact `emdash@1.8.0` with a lockfile. This is the
 version the plugin is built and tested against, not a claim about the minimum
