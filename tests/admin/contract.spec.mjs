@@ -3,7 +3,7 @@ import { dirname, join, normalize } from "node:path";
 import { build } from "esbuild";
 import { expect, it } from "vitest";
 import {
-	DEFAULT_DISPLAY, DEFAULT_UNIT, UNIT_OPTIONS, shopperLabel, unitLabel,
+	DEFAULT_DISPLAY, DEFAULT_UNIT, UNIT_OPTIONS, packQuantity, shopperLabel, unitLabel,
 } from "@dinkuskit/inventory/admin-contract";
 import { MANAGED_SKU_UNITS } from "../../service/src/features/managed-sku/index.ts";
 
@@ -26,6 +26,17 @@ it("renders only shopper counts, including exact threshold edges and sold-out pr
 	expect(shopperLabel(1, { mode: "never", lowStockThreshold: 4 })).toBe("In stock");
 	expect(shopperLabel(1, { mode: "low", lowStockThreshold: 0 })).toBe("In stock");
 	expect(shopperLabel(8, { mode: "low", lowStockThreshold: 9 })).toBe("Only 8 left");
+});
+
+it("computes exact pack-to-unit conversion and rejects invalid pack inputs", () => {
+	expect(packQuantity("12", "24", "each")).toBe("288");
+	expect(packQuantity("3", "0.25", "kg")).toBe("0.75");
+	expect(packQuantity("2", "1.125", "l")).toBe("2.25");
+	expect(() => packQuantity("0", "12", "each")).toThrow(/at least 1 pack/i);
+	expect(() => packQuantity("1.5", "12", "each")).toThrow(/whole units/i);
+	expect(() => packQuantity("-2", "12", "each")).toThrow(/non-negative/i);
+	expect(() => packQuantity("2", "0", "each")).toThrow(/positive pack size/i);
+	expect(() => packQuantity("2", "1.5", "each")).toThrow(/whole units/i);
 });
 
 it("allows only React, portable sources and the pure decimal kernel, including type-only imports", async () => {

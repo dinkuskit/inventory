@@ -1,4 +1,4 @@
-import { addExactDecimal, compareExactDecimal, subtractExactDecimal } from "../domain/exact-decimal.ts";
+import { addExactDecimal, compareExactDecimal, multiplyExactDecimal, subtractExactDecimal } from "../domain/exact-decimal.ts";
 
 export { createHttpAdminClient, statusByCode } from "./http.ts";
 
@@ -70,7 +70,50 @@ export class InventoryError extends Error {
 	}
 }
 
+export type LocationStatus = "active" | "archived";
+export type AdminLocationDto = {
+	locationId: string;
+	name: string;
+	status: LocationStatus;
+	version: string;
+	primary: boolean;
+};
+export type TransferStatus = "created" | "in_transit" | "received" | "canceled";
+export type AdminTransferLineDto = {
+	skuId: string;
+	sku: string;
+	displayName: string;
+	unit: Unit;
+	quantity: string;
+};
+export type AdminTransferDto = {
+	transferId: string;
+	reference: string;
+	status: TransferStatus;
+	version: string;
+	originLocationId: string;
+	originName: string;
+	destinationLocationId: string;
+	destinationName: string;
+	expectedDispatchDate: string;
+	expectedArrivalDate: string;
+	dispatchedDate: string | null;
+	receivedDate: string | null;
+	note: string | null;
+	lines: AdminTransferLineDto[];
+};
+export type AdminTransferListQuery = {
+	view?: "open" | "done";
+	cursor?: string;
+	limit?: number;
+};
+export type AdminTransferPageDto = {
+	rows: AdminTransferDto[];
+	nextCursor: string | null;
+};
+
 export type Versioned = { commandId: string; skuId: string; expectedVersion: string };
+export type TransferActionInput = { commandId: string; transferId: string; expectedVersion: string };
 export type AdminInputs = {
 	track: { commandId: string; sku: string; unit: Unit; opening: string; display: DisplaySettings; note?: string };
 	adjust: Versioned & { delta: string; note?: string };
@@ -79,9 +122,27 @@ export type AdminInputs = {
 	revert: Versioned & { receiptId: string };
 	setDisplay: Versioned & { display: DisplaySettings };
 	untrack: Versioned;
+	createLocation: { commandId: string; name: string };
+	renameLocation: { commandId: string; locationId: string; name: string };
+	archiveLocation: { commandId: string; locationId: string };
+	restoreLocation: { commandId: string; locationId: string };
+	createTransfer: {
+		commandId: string;
+		originLocationId: string;
+		destinationLocationId: string;
+		lines: { skuId: string; quantity: string }[];
+		expectedDispatchDate: string;
+		expectedArrivalDate: string;
+		note?: string;
+	};
+	dispatchTransfer: TransferActionInput;
+	receiveTransfer: TransferActionInput;
+	cancelTransfer: TransferActionInput;
 };
 export type AdminCommand = { [K in keyof AdminInputs]: { action: K; input: AdminInputs[K] } }[keyof AdminInputs];
 export type AdminAck = { commandId: string; receiptId: string };
+export type LocationAck = AdminAck & { locationId: string };
+export type TransferAck = AdminAck & { transferId: string; reference: string };
 export interface InventoryAdminClient {
 	getState(): Promise<InventoryStateDto>;
 	getReceipts(skuId: string): Promise<InventoryReceiptDto[]>;
@@ -92,6 +153,16 @@ export interface InventoryAdminClient {
 	revert(input: AdminInputs["revert"]): Promise<AdminAck>;
 	setDisplay(input: AdminInputs["setDisplay"]): Promise<AdminAck>;
 	untrack(input: AdminInputs["untrack"]): Promise<AdminAck>;
+	listLocations?(): Promise<AdminLocationDto[]>;
+	createLocation?(input: AdminInputs["createLocation"]): Promise<LocationAck>;
+	renameLocation?(input: AdminInputs["renameLocation"]): Promise<AdminAck>;
+	archiveLocation?(input: AdminInputs["archiveLocation"]): Promise<AdminAck>;
+	restoreLocation?(input: AdminInputs["restoreLocation"]): Promise<AdminAck>;
+	listTransfers?(query?: AdminTransferListQuery): Promise<AdminTransferPageDto>;
+	createTransfer?(input: AdminInputs["createTransfer"]): Promise<TransferAck>;
+	dispatchTransfer?(input: AdminInputs["dispatchTransfer"]): Promise<AdminAck>;
+	receiveTransfer?(input: AdminInputs["receiveTransfer"]): Promise<AdminAck>;
+	cancelTransfer?(input: AdminInputs["cancelTransfer"]): Promise<AdminAck>;
 }
 
 export function quantity(raw: string, unit: Unit, signed = false): string {
@@ -101,6 +172,14 @@ export function quantity(raw: string, unit: Unit, signed = false): string {
 	const value = addExactDecimal("0", raw.replace(/^\+/u, ""));
 	if (unit === "each" && value.includes(".")) throw new InventoryError("VALIDATION", "Enter whole units only.");
 	return value;
+}
+
+export function packQuantity(packsRaw: string, unitsPerPackRaw: string, unit: Unit): string {
+	const packs = quantity(packsRaw, "each");
+	if (compareExactDecimal(packs, "0") <= 0) throw new InventoryError("VALIDATION", "Enter at least 1 pack.");
+	const perPack = quantity(unitsPerPackRaw, unit);
+	if (compareExactDecimal(perPack, "0") <= 0) throw new InventoryError("VALIDATION", "Enter a positive pack size.");
+	return quantity(multiplyExactDecimal(packs, perPack), unit);
 }
 
 export function countDelta(row: InventoryRowDto, raw: string, relative = false): string {
