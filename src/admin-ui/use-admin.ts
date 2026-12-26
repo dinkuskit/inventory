@@ -70,10 +70,13 @@ export function useAdmin(client: InventoryAdminClient, scope: string) {
 	const [rows, setRows] = useState<InventoryRowDto[]>();
 	const [locations, setLocations] = useState<AdminLocationDto[]>([]);
 	const [locationsSupported, setLocationsSupported] = useState(() => typeof client.listLocations === "function");
+	const [locationsError, setLocationsError] = useState<string | null>(null);
 	const [openTransfers, setOpenTransfers] = useState<AdminTransferDto[]>([]);
 	const [openNextCursor, setOpenNextCursor] = useState<string | null>(null);
+	const [openTransfersError, setOpenTransfersError] = useState<string | null>(null);
 	const [doneTransfers, setDoneTransfers] = useState<AdminTransferDto[]>([]);
 	const [doneNextCursor, setDoneNextCursor] = useState<string | null>(null);
+	const [doneTransfersError, setDoneTransfersError] = useState<string | null>(null);
 	const [transfersSupported, setTransfersSupported] = useState(() => typeof client.listTransfers === "function");
 	const [loadingMore, setLoadingMore] = useState(false);
 	const [pending, setPending] = useState<string[]>([]);
@@ -100,6 +103,7 @@ export function useAdmin(client: InventoryAdminClient, scope: string) {
 					locs => {
 						if (!live || !mounted.current) return;
 						setLocations(locs);
+						setLocationsError(null);
 					},
 					error => {
 						if (!live || !mounted.current) return;
@@ -107,6 +111,10 @@ export function useAdmin(client: InventoryAdminClient, scope: string) {
 							locationsCapRef.current = false;
 							setLocationsSupported(false);
 							setLocations([]);
+							setLocationsError(null);
+						} else {
+							setLocations([]);
+							setLocationsError(error instanceof InventoryError ? error.message : "Could not load locations.");
 						}
 					},
 				),
@@ -114,30 +122,62 @@ export function useAdmin(client: InventoryAdminClient, scope: string) {
 		}
 		if (transfersCapRef.current && client.listTransfers) {
 			const list = client.listTransfers;
+			const disableTransfers = () => {
+				transfersCapRef.current = false;
+				setTransfersSupported(false);
+				setOpenTransfers([]);
+				setOpenNextCursor(null);
+				setOpenTransfersError(null);
+				setDoneTransfers([]);
+				setDoneNextCursor(null);
+				setDoneTransfersError(null);
+			};
 			optionalTasks.push(
-				Promise.all([list({ view: "open" }), list({ view: "done" })]).then(
-					([openPage, donePage]) => {
+				list({ view: "open" }).then(
+					openPage => {
 						if (!live || !mounted.current) return;
 						setOpenTransfers(openPage.rows);
 						setOpenNextCursor(openPage.nextCursor);
-						setDoneTransfers(donePage.rows);
-						setDoneNextCursor(donePage.nextCursor);
+						setOpenTransfersError(null);
 					},
 					error => {
 						if (!live || !mounted.current) return;
 						if (error instanceof InventoryError && error.code === "NOT_FOUND") {
-							transfersCapRef.current = false;
-							setTransfersSupported(false);
+							disableTransfers();
+						} else {
 							setOpenTransfers([]);
 							setOpenNextCursor(null);
+							setOpenTransfersError(error instanceof InventoryError ? error.message : "Could not load open transfers.");
+						}
+					},
+				),
+				list({ view: "done" }).then(
+					donePage => {
+						if (!live || !mounted.current) return;
+						setDoneTransfers(donePage.rows);
+						setDoneNextCursor(donePage.nextCursor);
+						setDoneTransfersError(null);
+					},
+					error => {
+						if (!live || !mounted.current) return;
+						if (error instanceof InventoryError && error.code === "NOT_FOUND") {
+							disableTransfers();
+						} else {
 							setDoneTransfers([]);
 							setDoneNextCursor(null);
+							setDoneTransfersError(error instanceof InventoryError ? error.message : "Could not load completed transfers.");
 						}
 					},
 				),
 			);
 		}
 		await Promise.all(optionalTasks);
+	}
+
+	function reload() {
+		void refresh().catch(() => {
+			if (mounted.current) setMessage("Inventory unavailable. Reload to try again.");
+		});
 	}
 
 	async function loadMoreTransfers(view: "open" | "done") {
@@ -151,9 +191,11 @@ export function useAdmin(client: InventoryAdminClient, scope: string) {
 			if (view === "open") {
 				setOpenTransfers(prev => appendUnique(prev, page.rows));
 				setOpenNextCursor(page.nextCursor);
+				setOpenTransfersError(null);
 			} else {
 				setDoneTransfers(prev => appendUnique(prev, page.rows));
 				setDoneNextCursor(page.nextCursor);
+				setDoneTransfersError(null);
 			}
 		} catch (error) {
 			if (!mounted.current) return;
@@ -170,6 +212,9 @@ export function useAdmin(client: InventoryAdminClient, scope: string) {
 		transfersCapRef.current = typeof client.listTransfers === "function";
 		setLocationsSupported(locationsCapRef.current);
 		setTransfersSupported(transfersCapRef.current);
+		setLocationsError(null);
+		setOpenTransfersError(null);
+		setDoneTransfersError(null);
 		try {
 			const saved = sessionStorage.getItem(key);
 			if (saved) {
@@ -244,8 +289,10 @@ export function useAdmin(client: InventoryAdminClient, scope: string) {
 		void send(unknown);
 	}
 	return {
-		rows, locations, locationsSupported, openTransfers, openNextCursor, doneTransfers, doneNextCursor,
-		transfersSupported, loadingMore, loadMoreTransfers, pending, send, conflict, setConflict,
-		message, setMessage, unknown, retry, lastCommitted,
+		rows, locations, locationsSupported, locationsError,
+		openTransfers, openNextCursor, openTransfersError,
+		doneTransfers, doneNextCursor, doneTransfersError,
+		transfersSupported, loadingMore, loadMoreTransfers, reload,
+		pending, send, conflict, setConflict, message, setMessage, unknown, retry, lastCommitted,
 	};
 }

@@ -506,4 +506,60 @@ describe("progressive disclosure: Settings, Batch Receiving, and Multi-Location 
 		expect(find("tbody").textContent).toContain("ST-0002");
 		expect(button("Load more")).toBeUndefined();
 	});
+
+	it("keeps outstanding transfers accessible after archiving their origin and gates new transfers", async () => {
+		await mountFull();
+		locations = [
+			{ locationId: "loc-main", name: "Main Warehouse", status: "active", version: "1", primary: true },
+			{ locationId: "loc-2", name: "West Depot", status: "archived", version: "2", primary: false },
+		];
+		transfers = [{
+			transferId: "tr-in-transit", reference: "ST-9001", status: "in_transit", version: "2",
+			originLocationId: "loc-2", originName: "West Depot",
+			destinationLocationId: "loc-main", destinationName: "Main Warehouse",
+			expectedDispatchDate: "2026-06-01", expectedArrivalDate: "2026-06-02",
+			dispatchedDate: "2026-06-01", receivedDate: null, note: null,
+			lines: [{ skuId: "one", sku: "MUG", displayName: "Ceramic Pour-Over", unit: "each", quantity: "4" }],
+		}];
+		await act(async () => root.render(<InventoryAdminApp client={fullClient} scope="archived-origin" />));
+		expect(button("Transfers")).toBeDefined();
+		await click("Transfers");
+		expect(button("+ New transfer").disabled).toBe(true);
+		expect(find("tbody").textContent).toContain("ST-9001");
+		await click("Receive");
+		expect(fullClient.receiveTransfer).toHaveBeenCalledWith(expect.objectContaining({ transferId: "tr-in-transit", expectedVersion: "2" }));
+	});
+
+	it("shows optional-read failures with Retry instead of an empty queue and isolates open vs completed reads", async () => {
+		await mountFull();
+		locations = [
+			{ locationId: "loc-main", name: "Main Warehouse", status: "active", version: "1", primary: true },
+			{ locationId: "loc-2", name: "West Depot", status: "active", version: "1", primary: false },
+		];
+		transfers = [{
+			transferId: "tr-open", reference: "ST-1111", status: "created", version: "1",
+			originLocationId: "loc-main", originName: "Main Warehouse",
+			destinationLocationId: "loc-2", destinationName: "West Depot",
+			expectedDispatchDate: "2026-06-01", expectedArrivalDate: "2026-06-02",
+			dispatchedDate: null, receivedDate: null, note: null,
+			lines: [{ skuId: "one", sku: "MUG", displayName: "Ceramic Pour-Over", unit: "each", quantity: "1" }],
+		}];
+		fullClient.listTransfers.mockImplementation(async (query = {}) => {
+			if (query.view === "done") throw new InventoryError("UNAVAILABLE", "Completed list offline");
+			return { rows: transfers, nextCursor: null };
+		});
+		await act(async () => root.render(<InventoryAdminApp client={fullClient} scope="partial-read-err" />));
+		await click("Transfers");
+		// Open transfers still rendered even though done failed
+		expect(find("tbody").textContent).toContain("ST-1111");
+		await click("Completed");
+		expect(find("[role=alert]").textContent).toContain("Completed list offline");
+		expect(find("section").textContent).not.toContain("No completed transfers yet.");
+
+		// Retry clears error once list succeeds
+		fullClient.listTransfers.mockResolvedValue({ rows: [], nextCursor: null });
+		await click("Retry");
+		expect(find("[role=alert]")).toBeNull();
+		expect(find("section").textContent).toContain("No completed transfers yet.");
+	});
 });

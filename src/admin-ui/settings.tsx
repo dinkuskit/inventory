@@ -4,6 +4,8 @@ import type { Send } from "./use-admin.ts";
 
 type SettingsProps = {
 	locations: AdminLocationDto[];
+	locationsError: string | null;
+	onReload: () => void;
 	supportsLocations: boolean;
 	supportsReceiving: boolean;
 	poEnabled: boolean;
@@ -14,7 +16,7 @@ type SettingsProps = {
 };
 
 export function SettingsView({
-	locations, supportsLocations, supportsReceiving, poEnabled, poLocked, onTogglePo, busy, send,
+	locations, locationsError, onReload, supportsLocations, supportsReceiving, poEnabled, poLocked, onTogglePo, busy, send,
 }: SettingsProps) {
 	const [newName, setNewName] = useState("");
 	const [renamingId, setRenamingId] = useState<string>();
@@ -59,7 +61,9 @@ export function SettingsView({
 				<button className="dk-primary" disabled={busy}>+ Add location</button>
 			</form>
 			{error && <div role="alert">{error}</div>}
-			<div className="dk-scroll"><table>
+			{locationsError ? <div role="alert">{locationsError} {" "}
+				<button type="button" disabled={busy} onClick={onReload}>Retry</button>
+			</div> : <div className="dk-scroll"><table>
 				<thead><tr><th>Location</th><th>Status</th><th>Actions</th></tr></thead>
 				<tbody>{locations.map(loc => <tr key={loc.locationId}>
 					<td>{renamingId === loc.locationId ? <form className="dk-inline-form" onSubmit={e => { e.preventDefault(); void saveRename(loc.locationId); }}>
@@ -76,7 +80,7 @@ export function SettingsView({
 								onClick={() => void send({ action: "restoreLocation", input: { commandId: crypto.randomUUID(), locationId: loc.locationId } })}>Restore</button>}
 					</div></td>
 				</tr>)}</tbody>
-			</table></div>
+			</table></div>}
 		</div>}
 	</section>;
 }

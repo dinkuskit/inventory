@@ -230,6 +230,12 @@ test("v1 SQLite HTTP: multi-location stock transfer create, dispatch, receive, c
 
 	// Dispatch -> Receive moves stock from Fulfillment (10 -> 6) to West Depot (0 -> 4)
 	await client.dispatchTransfer({ commandId: crypto.randomUUID(), transferId: created.transferId, expectedVersion: listed1.rows[0].version });
+	// Re-dispatching with stale version/state maps transfer_not_created to VERSION_CONFLICT for UI reconciliation
+	await assert.rejects(client.dispatchTransfer({
+		commandId: crypto.randomUUID(),
+		transferId: created.transferId,
+		expectedVersion: listed1.rows[0].version,
+	}), { code: "VERSION_CONFLICT" });
 	const listed2 = await client.listTransfers({ view: "open" });
 	assert.equal(listed2.rows[0].status, "in_transit");
 	await client.receiveTransfer({ commandId: crypto.randomUUID(), transferId: created.transferId, expectedVersion: listed2.rows[0].version });

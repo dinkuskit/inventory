@@ -11,10 +11,13 @@ type TransfersProps = {
 	locations: AdminLocationDto[];
 	openTransfers: AdminTransferDto[];
 	openNextCursor: string | null;
+	openTransfersError: string | null;
 	doneTransfers: AdminTransferDto[];
 	doneNextCursor: string | null;
+	doneTransfersError: string | null;
 	loadingMore: boolean;
 	onLoadMore: (view: "open" | "done") => void;
+	onReload: () => void;
 	busy: boolean;
 	send: Send;
 	lastCommitted?: CommittedCommand;
@@ -32,8 +35,9 @@ function todayIso(): string {
 }
 
 export function TransfersView({
-	rows, locations, openTransfers, openNextCursor, doneTransfers, doneNextCursor,
-	loadingMore, onLoadMore, busy, send, lastCommitted,
+	rows, locations, openTransfers, openNextCursor, openTransfersError,
+	doneTransfers, doneNextCursor, doneTransfersError,
+	loadingMore, onLoadMore, onReload, busy, send, lastCommitted,
 }: TransfersProps) {
 	const activeLocations = locations.filter(loc => loc.status === "active");
 	const tracked = rows.filter((row): row is InventoryRowDto & { skuId: string } => !!row.skuId);
@@ -82,6 +86,7 @@ export function TransfersView({
 	const destActive = destChoices.some(l => l.locationId === destId);
 	const visible = view === "open" ? openTransfers : doneTransfers;
 	const nextCursor = view === "open" ? openNextCursor : doneNextCursor;
+	const viewError = view === "open" ? openTransfersError : doneTransfersError;
 
 	function handleOriginChange(nextOrigin: string) {
 		setOriginId(nextOrigin);
@@ -211,29 +216,33 @@ export function TransfersView({
 				</div>
 			</fieldset>
 		</form>}
-		<div className="dk-scroll"><table>
-			<thead><tr><th>Reference</th><th>Route</th><th>Items</th><th>Status</th><th>Dates</th><th>Actions</th></tr></thead>
-			<tbody>{visible.map(t => <tr key={t.transferId}>
-				<td><b>{t.reference}</b>{t.note && <small className="dk-block">{t.note}</small>}</td>
-				<td>{t.originName} → {t.destinationName}</td>
-				<td>{t.lines.map(l => `${l.sku} × ${l.quantity}`).join(", ")}</td>
-				<td><span data-transfer={t.status}>{statusLabels[t.status]}</span></td>
-				<td><small>{t.receivedDate ? `Received ${t.receivedDate}` : t.dispatchedDate ? `Dispatched ${t.dispatchedDate}` : `Est. ${t.expectedDispatchDate}`}</small></td>
-				<td><div className="dk-line">
-					{t.status === "created" && <>
-						<button disabled={busy} onClick={() => transition("dispatchTransfer", t)}>Dispatch</button>
-						<button disabled={busy} onClick={() => transition("cancelTransfer", t)}>Cancel</button>
-					</>}
-					{t.status === "in_transit" && <button className="dk-primary" disabled={busy} onClick={() => transition("receiveTransfer", t)}>Receive</button>}
-					{(t.status === "received" || t.status === "canceled") && <small>—</small>}
-				</div></td>
-			</tr>)}</tbody>
-		</table></div>
-		{!visible.length && <p>{view === "open" ? "No open transfers." : "No completed transfers yet."}</p>}
-		{nextCursor && <div className="dk-line">
-			<button type="button" disabled={busy || loadingMore} onClick={() => onLoadMore(view)}>
-				{loadingMore ? "Loading…" : "Load more"}
-			</button>
-		</div>}
+		{viewError ? <div role="alert">{viewError} {" "}
+			<button type="button" disabled={busy} onClick={onReload}>Retry</button>
+		</div> : <>
+			<div className="dk-scroll"><table>
+				<thead><tr><th>Reference</th><th>Route</th><th>Items</th><th>Status</th><th>Dates</th><th>Actions</th></tr></thead>
+				<tbody>{visible.map(t => <tr key={t.transferId}>
+					<td><b>{t.reference}</b>{t.note && <small className="dk-block">{t.note}</small>}</td>
+					<td>{t.originName} → {t.destinationName}</td>
+					<td>{t.lines.map(l => `${l.sku} × ${l.quantity}`).join(", ")}</td>
+					<td><span data-transfer={t.status}>{statusLabels[t.status]}</span></td>
+					<td><small>{t.receivedDate ? `Received ${t.receivedDate}` : t.dispatchedDate ? `Dispatched ${t.dispatchedDate}` : `Est. ${t.expectedDispatchDate}`}</small></td>
+					<td><div className="dk-line">
+						{t.status === "created" && <>
+							<button disabled={busy} onClick={() => transition("dispatchTransfer", t)}>Dispatch</button>
+							<button disabled={busy} onClick={() => transition("cancelTransfer", t)}>Cancel</button>
+						</>}
+						{t.status === "in_transit" && <button className="dk-primary" disabled={busy} onClick={() => transition("receiveTransfer", t)}>Receive</button>}
+						{(t.status === "received" || t.status === "canceled") && <small>—</small>}
+					</div></td>
+				</tr>)}</tbody>
+			</table></div>
+			{!visible.length && <p>{view === "open" ? "No open transfers." : "No completed transfers yet."}</p>}
+			{nextCursor && <div className="dk-line">
+				<button type="button" disabled={busy || loadingMore} onClick={() => onLoadMore(view)}>
+					{loadingMore ? "Loading…" : "Load more"}
+				</button>
+			</div>}
+		</>}
 	</section>;
 }

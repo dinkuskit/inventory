@@ -121,7 +121,11 @@ export function createInventoryAdmin({ store, siteId, poolId, locationId, return
 		if (code === "location_not_found" || code === "transfer_not_found" || code === "sku_not_found" || code === "sku_not_registered") {
 			throw new InventoryError("NOT_FOUND", message);
 		}
-		if (code === "stale_version" || code === "version_conflict" || code === "expected_version_mismatch" || code === "transfer_version_conflict") {
+		if (
+			code === "stale_version" || code === "version_conflict" || code === "expected_version_mismatch"
+			|| code === "transfer_version_conflict" || code === "transfer_not_created" || code === "transfer_not_in_transit"
+			|| code === "location_already_archived" || code === "location_not_archived"
+		) {
 			throw new InventoryError("VERSION_CONFLICT", message);
 		}
 		throw new InventoryError("VALIDATION", message);

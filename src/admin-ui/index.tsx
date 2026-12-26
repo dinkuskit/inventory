@@ -72,9 +72,11 @@ export function InventoryAdminApp(props: InventoryAdminProps) {
 
 function Grid({ client, scope, features }: InventoryAdminProps) {
 	const {
-		rows = [], locations, locationsSupported, openTransfers, openNextCursor, doneTransfers, doneNextCursor,
-		transfersSupported, loadingMore, loadMoreTransfers, pending, send, conflict, setConflict,
-		message, setMessage, unknown, retry, lastCommitted,
+		rows = [], locations, locationsSupported, locationsError,
+		openTransfers, openNextCursor, openTransfersError,
+		doneTransfers, doneNextCursor, doneTransfersError,
+		transfersSupported, loadingMore, loadMoreTransfers, reload,
+		pending, send, conflict, setConflict, message, setMessage, unknown, retry, lastCommitted,
 	} = useAdmin(client, scope);
 	const [section, setSection] = useState<Section>("stock");
 	const [poSaved, setPoSaved] = useState(() => readPoToggle(scope));
@@ -90,7 +92,8 @@ function Grid({ client, scope, features }: InventoryAdminProps) {
 	const poLocked = features?.purchaseOrders !== undefined;
 	const poEnabled = supportsReceiving && (poLocked ? Boolean(features?.purchaseOrders) : poSaved);
 	const activeLocations = locations.filter(loc => loc.status === "active");
-	const transfersUnlocked = supportsTransfers && (features?.multiLocationTransfers === true || activeLocations.length >= 2);
+	const hasOutstandingTransfers = openTransfers.length > 0 || openNextCursor !== null || openTransfersError !== null;
+	const transfersUnlocked = supportsTransfers && (features?.multiLocationTransfers === true || activeLocations.length >= 2 || hasOutstandingTransfers);
 	const showTopNav = supportsLocations || supportsReceiving || poEnabled || transfersUnlocked;
 	const activeSection: Section =
 		section === "receiving" && !poEnabled ? "stock"
@@ -168,12 +171,14 @@ function Grid({ client, scope, features }: InventoryAdminProps) {
 		{activeSection === "transfers" && <>
 			{notice}
 			<TransfersView rows={rows} locations={locations} openTransfers={openTransfers} openNextCursor={openNextCursor}
-				doneTransfers={doneTransfers} doneNextCursor={doneNextCursor} loadingMore={loadingMore}
-				onLoadMore={loadMoreTransfers} busy={busyAll} send={send} lastCommitted={lastCommitted} />
+				openTransfersError={openTransfersError} doneTransfers={doneTransfers} doneNextCursor={doneNextCursor}
+				doneTransfersError={doneTransfersError} loadingMore={loadingMore} onLoadMore={loadMoreTransfers}
+				onReload={reload} busy={busyAll} send={send} lastCommitted={lastCommitted} />
 		</>}
 		{activeSection === "settings" && <>
 			{notice}
-			<SettingsView locations={locations} supportsLocations={supportsLocations} supportsReceiving={supportsReceiving}
+			<SettingsView locations={locations} locationsError={locationsError} onReload={reload}
+				supportsLocations={supportsLocations} supportsReceiving={supportsReceiving}
 				poEnabled={poEnabled} poLocked={poLocked} onTogglePo={togglePo} busy={busyAll} send={send} />
 		</>}
 	</section>;
