@@ -32,6 +32,17 @@ export function sqliteSkuAdmin(pool: string, query: Query): SkuAdminStorage {
 				display: { mode: row.display_mode as DisplaySettings["mode"], lowStockThreshold: Number(row.low_stock_threshold) },
 			}));
 		},
+		skus() {
+			return query(`SELECT inventory_sku_id, COALESCE(sku, archived_sku, inventory_sku_id) AS code,
+				display_name, unit, sku IS NOT NULL AS active
+				FROM inventory_skus WHERE pool_id = ?`, pool).map(row => ({
+				skuId: String(row.inventory_sku_id),
+				sku: String(row.code),
+				displayName: String(row.display_name),
+				unit: managedSkuUnit(row.unit),
+				active: Boolean(row.active),
+			}));
+		},
 		history(skuId) {
 			return query(`SELECT receipt_json FROM inventory_receipts WHERE json_extract(receipt_json, '$.context.poolId') = ?
 				AND (json_extract(receipt_json, '$.effect.skuId') = ? OR EXISTS (

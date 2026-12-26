@@ -75,6 +75,18 @@
 .dk-inv button.dk-primary { background: var(--dk-ink); color: var(--dk-bg); }
 .dk-inv .dk-receipt { padding: 12px 0; border-bottom: 1px solid var(--dk-edge); }
 .dk-inv .dk-receipt small { display: block; }
+.dk-inv .dk-nav { display: flex; gap: 18px; border-bottom: 1px solid var(--dk-edge); padding: 0 4px; margin-bottom: 12px; overflow-x: auto; }
+.dk-inv .dk-nav button { padding: 10px 2px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; color: var(--dk-muted); background: transparent; }
+.dk-inv .dk-nav button[aria-pressed=true] { color: var(--dk-accent); border-color: currentColor; }
+.dk-inv .dk-section { display: grid; gap: 16px; padding-block: 8px; }
+.dk-inv .dk-card { display: grid; gap: 12px; padding: 16px; border: 1px solid var(--dk-edge); border-radius: 10px; background: var(--dk-soft); }
+.dk-inv .dk-grid-2 { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+.dk-inv .dk-lines { display: grid; gap: 10px; }
+.dk-inv .dk-inline-form { display: flex; gap: 8px; align-items: center; padding: 0; }
+.dk-inv .dk-check { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.dk-inv .dk-check input { width: auto; }
+.dk-inv .dk-pill { margin-left: 8px; font-size: 11px; padding: 2px 7px; border-radius: 99px; background: var(--dk-bg); border: 1px solid var(--dk-edge); color: var(--dk-muted); }
+.dk-inv .dk-block { display: block; }
 @container (width < 800px) {
 	.dk-inv .dk-bar .dk-tabs { width: 100%; }
 	.dk-inv .dk-bar :is(select, input) { flex: 1; }
