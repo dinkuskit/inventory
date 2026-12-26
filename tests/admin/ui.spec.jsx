@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InventoryAdminApp } from "@dinkuskit/inventory/admin-ui";
 import { DEFAULT_DISPLAY, InventoryError } from "@dinkuskit/inventory/admin-contract";
 
@@ -31,6 +31,7 @@ const type = (input, value) => act(async () => {
 let root, client, rows;
 beforeEach(async () => {
 	sessionStorage.clear();
+	localStorage.clear();
 	rows = [mug, bag, cup];
 	client = { getState: vi.fn(async () => ({ rows })), getReceipts: vi.fn(async () => [receipt]),
 		adjust: vi.fn(ack), track: vi.fn(ack), revert: vi.fn(ack), setDisplay: vi.fn(ack), quarantine: vi.fn(ack), untrack: vi.fn(ack) };
@@ -188,4 +189,199 @@ it.each([false, true])("409 revert refresh requires explicit confirmation unless
 		expect(client.revert.mock.calls[1][0].commandId).not.toBe(client.revert.mock.calls[0][0].commandId);
 		expect(find("dialog").textContent).toContain("Already reverted");
 	}
+});
+
+describe("progressive disclosure: Settings, Batch Receiving, and Multi-Location Transfers", () => {
+	let locations, transfers, fullClient;
+	const selectValue = (el, value) => act(async () => {
+		Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(el, value);
+		el.dispatchEvent(new Event("change", { bubbles: true }));
+	});
+	async function mountFull(features) {
+		locations = [{ locationId: "loc-main", name: "Main Warehouse", status: "active", version: "1", primary: true }];
+		transfers = [];
+		fullClient = {
+			...client,
+			receive: vi.fn(ack),
+			listLocations: vi.fn(async () => locations),
+			createLocation: vi.fn(async ({ commandId, name }) => {
+				const locationId = `loc-${locations.length + 1}`;
+				locations = [...locations, { locationId, name, status: "active", version: "1", primary: false }];
+				return { commandId, receiptId: "loc-r", locationId };
+			}),
+			renameLocation: vi.fn(async ({ commandId, locationId, name }) => {
+				locations = locations.map(l => l.locationId === locationId ? { ...l, name, version: String(Number(l.version) + 1) } : l);
+				return { commandId, receiptId: "loc-r" };
+			}),
+			archiveLocation: vi.fn(async ({ commandId, locationId }) => {
+				locations = locations.map(l => l.locationId === locationId ? { ...l, status: "archived", version: String(Number(l.version) + 1) } : l);
+				return { commandId, receiptId: "loc-r" };
+			}),
+			restoreLocation: vi.fn(async ({ commandId, locationId }) => {
+				locations = locations.map(l => l.locationId === locationId ? { ...l, status: "active", version: String(Number(l.version) + 1) } : l);
+				return { commandId, receiptId: "loc-r" };
+			}),
+			listTransfers: vi.fn(async () => transfers),
+			createTransfer: vi.fn(async ({ commandId, originLocationId, destinationLocationId, lines: tLines, expectedDispatchDate, expectedArrivalDate, note }) => {
+				const origin = locations.find(l => l.locationId === originLocationId);
+				const dest = locations.find(l => l.locationId === destinationLocationId);
+				const transferId = `tr-${transfers.length + 1}`;
+				const reference = `ST-000${transfers.length + 1}`;
+				transfers = [...transfers, {
+					transferId, reference, status: "created", version: "1",
+					originLocationId, originName: origin.name,
+					destinationLocationId, destinationName: dest.name,
+					expectedDispatchDate, expectedArrivalDate,
+					dispatchedDate: null, receivedDate: null, note: note ?? null,
+					lines: tLines.map(line => {
+						const row = rows.find(r => r.skuId === line.skuId);
+						return { skuId: line.skuId, sku: row.sku, displayName: row.displayName, unit: row.unit, quantity: line.quantity };
+					}),
+				}];
+				return { commandId, receiptId: "tr-r", transferId, reference };
+			}),
+			dispatchTransfer: vi.fn(async ({ commandId, transferId }) => {
+				transfers = transfers.map(t => t.transferId === transferId
+					? { ...t, status: "in_transit", version: String(Number(t.version) + 1), dispatchedDate: "2026-05-01" } : t);
+				return { commandId, receiptId: "tr-r" };
+			}),
+			receiveTransfer: vi.fn(async ({ commandId, transferId }) => {
+				transfers = transfers.map(t => t.transferId === transferId
+					? { ...t, status: "received", version: String(Number(t.version) + 1), receivedDate: "2026-05-02" } : t);
+				return { commandId, receiptId: "tr-r" };
+			}),
+			cancelTransfer: vi.fn(async ({ commandId, transferId }) => {
+				transfers = transfers.map(t => t.transferId === transferId
+					? { ...t, status: "canceled", version: String(Number(t.version) + 1) } : t);
+				return { commandId, receiptId: "tr-r" };
+			}),
+		};
+		await act(async () => root.render(<InventoryAdminApp client={fullClient} scope="full" features={features} />));
+	}
+
+	it("hides Receiving and Transfers by default, then unlocks them progressively from Settings", async () => {
+		await mountFull();
+		expect(button("Stock")).toBeDefined();
+		expect(button("Settings")).toBeDefined();
+		expect(button("Receiving")).toBeUndefined();
+		expect(button("Transfers")).toBeUndefined();
+
+		await click("Settings");
+		expect(find("section").textContent).toContain("Single-location store");
+		// Primary location cannot be archived
+		expect(button("Archive").disabled).toBe(true);
+
+		// Toggle Purchase Orders & Receiving on
+		const checkbox = find('input[type="checkbox"]');
+		await act(async () => checkbox.click());
+		expect(button("Receiving")).toBeDefined();
+		expect(localStorage.getItem("dk-inv:v1:po:full")).toBe("1");
+
+		// Add a second location -> Transfers unlocks
+		await type(label("New location name"), "East Annex");
+		await click("+ Add location");
+		expect(fullClient.createLocation).toHaveBeenCalledWith(expect.objectContaining({ name: "East Annex" }));
+		expect(button("Transfers")).toBeDefined();
+		expect(find("section").textContent).toContain("2 active locations");
+
+		// Rename the second location
+		const renameButtons = [...document.querySelectorAll("button")].filter(b => b.textContent === "Rename");
+		await click(renameButtons[1]);
+		await type(label("Rename East Annex"), "East Hub");
+		await click("Save");
+		expect(fullClient.renameLocation).toHaveBeenCalledWith(expect.objectContaining({ locationId: "loc-2", name: "East Hub" }));
+
+		// Archive the second location -> Transfers hides again; Restore unlocks it again
+		const archiveButtons = [...document.querySelectorAll("button")].filter(b => b.textContent === "Archive");
+		await click(archiveButtons[1]);
+		expect(button("Transfers")).toBeUndefined();
+		await click("Restore");
+		expect(button("Transfers")).toBeDefined();
+	});
+
+	it("submits multi-SKU batch receiving with direct quantities and exact pack conversion", async () => {
+		await mountFull({ purchaseOrders: true });
+		await click("Receiving");
+		await type(find('input[placeholder="PO-1042"]'), "PO-209");
+		await type(find('input[placeholder="Distributor or delivery note"]'), "Acme Supply");
+
+		// Line 1: MUG in Packs × size mode (3 packs × 12 = 36)
+		await selectValue(label("Entry mode 1"), "packs");
+		await type(label("Packs 1"), "3");
+		await type(label("Units per pack 1"), "12");
+		expect(find("section").textContent).toContain("36 Unit");
+
+		// Line 2: BAG in Direct quantity mode (2.5 kg)
+		await click("+ Add SKU line");
+		expect(label("Receive SKU 2").value).toBe("two");
+		await type(label("Receive quantity 2"), "2.5");
+
+		await click("Receive delivery");
+		expect(fullClient.receive).toHaveBeenCalledTimes(2);
+		expect(fullClient.receive.mock.calls[0][0]).toEqual(expect.objectContaining({
+			skuId: "one", expectedVersion: "1", quantity: "36", note: "PO PO-209 · Acme Supply · 3 × 12 = 36 Unit",
+		}));
+		expect(fullClient.receive.mock.calls[1][0]).toEqual(expect.objectContaining({
+			skuId: "two", expectedVersion: "1", quantity: "2.5", note: "PO PO-209 · Acme Supply",
+		}));
+		expect(find("[role=status]").textContent).toContain("Received 2 lines.");
+
+		// Duplicate SKU rejected before any write; conflict halts batch and preserves remaining line
+		await click("+ Add SKU line");
+		await selectValue(label("Receive SKU 2"), "one");
+		await type(label("Receive quantity 1"), "2");
+		await type(label("Receive quantity 2"), "3");
+		await click("Receive delivery");
+		expect(find("[role=alert]").textContent).toContain("Duplicate SKU MUG");
+		expect(fullClient.receive).toHaveBeenCalledTimes(2);
+
+		await selectValue(label("Receive SKU 2"), "two");
+		fullClient.receive
+			.mockImplementationOnce(ack)
+			.mockRejectedValueOnce(new InventoryError("VERSION_CONFLICT", "Stock changed", { ...bag, version: "2", onHand: "1" }));
+		await click("Receive delivery");
+		expect(fullClient.receive).toHaveBeenCalledTimes(4);
+		expect(label("Receive SKU 1").value).toBe("two");
+		expect(label("Receive SKU 2")).toBeNull();
+	});
+
+	it("creates, dispatches, receives, and cancels multi-location transfers", async () => {
+		await mountFull();
+		await click("Settings");
+		await type(label("New location name"), "West Depot");
+		await click("+ Add location");
+
+		await click("Transfers");
+		await click("+ New transfer");
+		await type(label("Transfer quantity 1"), "4");
+		await click("Create transfer");
+		expect(fullClient.createTransfer).toHaveBeenCalledWith(expect.objectContaining({
+			originLocationId: "loc-main", destinationLocationId: "loc-2",
+			lines: [{ skuId: "one", quantity: "4" }],
+		}));
+		expect(find("tbody").textContent).toContain("ST-0001");
+		expect(find("tbody").textContent).toContain("Main Warehouse → West Depot");
+
+		await click("Dispatch");
+		expect(fullClient.dispatchTransfer).toHaveBeenCalledWith(expect.objectContaining({ transferId: "tr-1", expectedVersion: "1" }));
+		expect(find("tbody").textContent).toContain("In transit");
+
+		await click("Receive");
+		expect(fullClient.receiveTransfer).toHaveBeenCalledWith(expect.objectContaining({ transferId: "tr-1", expectedVersion: "2" }));
+		expect(find("section").textContent).toContain("No open transfers.");
+
+		await click("Completed");
+		expect(find("tbody").textContent).toContain("ST-0001");
+		expect(find("tbody").textContent).toContain("Received");
+
+		// Second transfer canceled before dispatch
+		await click("Open");
+		await click("+ New transfer");
+		await type(label("Transfer quantity 1"), "2");
+		await click("Create transfer");
+		await click("Cancel");
+		expect(fullClient.cancelTransfer).toHaveBeenCalledWith(expect.objectContaining({ transferId: "tr-2", expectedVersion: "1" }));
+		await click("Completed");
+		expect(find("tbody").textContent).toContain("Canceled");
+	});
 });

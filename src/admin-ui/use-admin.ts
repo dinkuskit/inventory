@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
-	InventoryError, type AdminCommand, type InventoryAdminClient, type InventoryRowDto,
+	InventoryError, type AdminCommand, type AdminLocationDto, type AdminTransferDto,
+	type InventoryAdminClient, type InventoryRowDto,
 } from "../../service/src/admin-contract/index.ts";
 
 function execute(client: InventoryAdminClient, command: AdminCommand) {
@@ -12,7 +13,39 @@ function execute(client: InventoryAdminClient, command: AdminCommand) {
 		case "setDisplay": return client.setDisplay(command.input);
 		case "revert": return client.revert(command.input);
 		case "untrack": return client.untrack(command.input);
+		case "createLocation":
+			if (!client.createLocation) throw new InventoryError("UNAVAILABLE", "Locations unavailable.");
+			return client.createLocation(command.input);
+		case "renameLocation":
+			if (!client.renameLocation) throw new InventoryError("UNAVAILABLE", "Locations unavailable.");
+			return client.renameLocation(command.input);
+		case "archiveLocation":
+			if (!client.archiveLocation) throw new InventoryError("UNAVAILABLE", "Locations unavailable.");
+			return client.archiveLocation(command.input);
+		case "restoreLocation":
+			if (!client.restoreLocation) throw new InventoryError("UNAVAILABLE", "Locations unavailable.");
+			return client.restoreLocation(command.input);
+		case "createTransfer":
+			if (!client.createTransfer) throw new InventoryError("UNAVAILABLE", "Transfers unavailable.");
+			return client.createTransfer(command.input);
+		case "dispatchTransfer":
+			if (!client.dispatchTransfer) throw new InventoryError("UNAVAILABLE", "Transfers unavailable.");
+			return client.dispatchTransfer(command.input);
+		case "receiveTransfer":
+			if (!client.receiveTransfer) throw new InventoryError("UNAVAILABLE", "Transfers unavailable.");
+			return client.receiveTransfer(command.input);
+		case "cancelTransfer":
+			if (!client.cancelTransfer) throw new InventoryError("UNAVAILABLE", "Transfers unavailable.");
+			return client.cancelTransfer(command.input);
 	}
+}
+
+function targetId(command: AdminCommand): string {
+	if ("skuId" in command.input) return command.input.skuId;
+	if ("sku" in command.input) return command.input.sku;
+	if ("locationId" in command.input) return command.input.locationId;
+	if ("transferId" in command.input) return command.input.transferId;
+	return command.action;
 }
 
 export type Send = (command: AdminCommand) => Promise<boolean>;
@@ -22,6 +55,8 @@ export type Conflict = { command: AdminCommand; row: InventoryRowDto };
 export function useAdmin(client: InventoryAdminClient, scope: string) {
 	const key = `dk-inv:v1:${scope}`;
 	const [rows, setRows] = useState<InventoryRowDto[]>();
+	const [locations, setLocations] = useState<AdminLocationDto[]>([]);
+	const [transfers, setTransfers] = useState<AdminTransferDto[]>([]);
 	const [pending, setPending] = useState<string[]>([]);
 	const [message, setMessage] = useState("");
 	const [conflict, setConflict] = useState<Conflict>();
@@ -29,6 +64,18 @@ export function useAdmin(client: InventoryAdminClient, scope: string) {
 	const queue = useRef(Promise.resolve());
 	const blocked = useRef(false);
 	const mounted = useRef(false);
+
+	async function refresh(live = true) {
+		const [state, locs, xfers] = await Promise.all([
+			client.getState(),
+			client.listLocations ? client.listLocations() : Promise.resolve<AdminLocationDto[]>([]),
+			client.listTransfers ? client.listTransfers() : Promise.resolve<AdminTransferDto[]>([]),
+		]);
+		if (!live || !mounted.current) return;
+		setRows(state.rows);
+		setLocations(locs);
+		setTransfers(xfers);
+	}
 
 	useEffect(() => {
 		let live = true;
@@ -46,14 +93,14 @@ export function useAdmin(client: InventoryAdminClient, scope: string) {
 			setMessage("Cannot read pending commands. Check session storage before editing.");
 			return;
 		}
-		client.getState().then(state => { if (live) setRows(state.rows); }, () => {
+		refresh(live).catch(() => {
 			if (live) setMessage("Inventory unavailable. Reload to try again.");
 		});
 		return () => { live = false; mounted.current = false; };
 	}, [client, key]);
 
 	const send: Send = command => {
-		const id = "skuId" in command.input ? command.input.skuId : command.input.sku;
+		const id = targetId(command);
 		setPending(ids => [...ids, id]);
 		const run = async () => {
 			if (!mounted.current || blocked.current) return false;
@@ -77,8 +124,8 @@ export function useAdmin(client: InventoryAdminClient, scope: string) {
 				sessionStorage.removeItem(key);
 				setUnknown(undefined);
 				setMessage(error.message);
-				if (error.code === "ALREADY_REVERTED" || error.code === "NOT_FOUND") {
-					try { setRows((await client.getState()).rows); }
+				if (error.code === "ALREADY_REVERTED" || error.code === "NOT_FOUND" || (error.code === "VERSION_CONFLICT" && !error.currentRow)) {
+					try { await refresh(); }
 					catch { setMessage(`${error.message} Reload to see the latest counts.`); }
 				}
 				const current = error.currentRow;
@@ -91,7 +138,7 @@ export function useAdmin(client: InventoryAdminClient, scope: string) {
 			sessionStorage.removeItem(key);
 			setUnknown(undefined);
 			setMessage("Saved");
-			try { setRows((await client.getState()).rows); }
+			try { await refresh(); }
 			catch { setMessage("Saved. Reload to see the latest counts."); }
 			return true;
 		};
@@ -104,5 +151,5 @@ export function useAdmin(client: InventoryAdminClient, scope: string) {
 		blocked.current = false;
 		void send(unknown);
 	}
-	return { rows, pending, send, conflict, setConflict, message, setMessage, unknown, retry };
+	return { rows, locations, transfers, pending, send, conflict, setConflict, message, setMessage, unknown, retry };
 }

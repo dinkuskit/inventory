@@ -2,15 +2,24 @@ import { useRef, useState, type FocusEvent } from "react";
 import { compareExactDecimal } from "../../service/src/domain/exact-decimal.ts";
 import { countDelta, isLow, unitLabel, type InventoryAdminClient, type InventoryRowDto } from "../../service/src/admin-contract/index.ts";
 import { Drawer } from "./drawer.tsx";
+import { ReceivingView } from "./receiving.tsx";
+import { SettingsView } from "./settings.tsx";
+import { TransfersView } from "./transfers.tsx";
 import { useAdmin, type Send } from "./use-admin.ts";
 
-export { Drawer };
+export { Drawer, ReceivingView, SettingsView, TransfersView };
 const tabs = ["All", "Tracked", "Low / Sold out", "Untracked"] as const;
 const states = ["Tracked SKUs", "In stock", "Low stock", "Sold out", "Untracked"] as const;
+type Section = "stock" | "receiving" | "transfers" | "settings";
 function status(row: InventoryRowDto) {
 	if (!row.skuId) return 4;
 	if (compareExactDecimal(row.available, "0") <= 0) return 3;
 	return isLow(row.available, row.display) ? 2 : 1;
+}
+
+function readPoToggle(scope: string): boolean {
+	try { return localStorage.getItem(`dk-inv:v1:po:${scope}`) === "1"; }
+	catch { return false; }
 }
 
 type StepperProps = { row: InventoryRowDto; busy: boolean; send: Send; report: (message: string) => void };
@@ -61,13 +70,34 @@ export function InventoryAdminApp(props: InventoryAdminProps) {
 	return <Grid key={props.scope} {...props} />;
 }
 
-function Grid({ client, scope }: InventoryAdminProps) {
-	const { rows = [], pending, send, conflict, setConflict, message, setMessage, unknown, retry } = useAdmin(client, scope);
+function Grid({ client, scope, features }: InventoryAdminProps) {
+	const { rows = [], locations, transfers, pending, send, conflict, setConflict, message, setMessage, unknown, retry } = useAdmin(client, scope);
+	const [section, setSection] = useState<Section>("stock");
+	const [poSaved, setPoSaved] = useState(() => readPoToggle(scope));
 	const [tab, setTab] = useState(0);
 	const [query, setQuery] = useState("");
 	const [category, setCategory] = useState("");
 	const [selected, setSelected] = useState<string>();
 	const [sort, setSort] = useState<{ field: "sku" | "displayName" | "available"; direction: number }>({ field: "displayName", direction: 1 });
+
+	const supportsLocations = typeof client.listLocations === "function";
+	const supportsTransfers = typeof client.listTransfers === "function";
+	const supportsReceiving = typeof client.receive === "function";
+	const poLocked = features?.purchaseOrders !== undefined;
+	const poEnabled = supportsReceiving && (poLocked ? Boolean(features?.purchaseOrders) : poSaved);
+	const activeLocations = locations.filter(loc => loc.status === "active");
+	const transfersUnlocked = supportsTransfers && (features?.multiLocationTransfers === true || activeLocations.length >= 2);
+	const showTopNav = supportsLocations || supportsReceiving || poEnabled || transfersUnlocked;
+	const activeSection: Section =
+		section === "receiving" && !poEnabled ? "stock"
+			: section === "transfers" && !transfersUnlocked ? "stock"
+				: section === "settings" && !showTopNav ? "stock" : section;
+
+	function togglePo(next: boolean) {
+		setPoSaved(next);
+		try { localStorage.setItem(`dk-inv:v1:po:${scope}`, next ? "1" : "0"); } catch { /* ignore storage restrictions */ }
+	}
+
 	const current = rows.find(row => row.sku === selected);
 	const counts = [0, 0, 0, 0, 0];
 	for (const row of rows) { counts[status(row)]++; if (row.skuId) counts[0]++; }
@@ -94,29 +124,51 @@ function Grid({ client, scope }: InventoryAdminProps) {
 	const notice = unknown ? <div role="alert">Outcome unknown: {unknown.input.commandId}. Remaining edits were not sent. {" "}
 		<button disabled={!!pending.length} onClick={retry}>Retry original command</button></div>
 		: message && <div role="status">{message}{conflict && ` ${conflict.row.sku}: ${conflict.row.onHand} on hand · ${conflict.row.reserved} held · ${conflict.row.available} available`}</div>;
+	const busyAll = !!unknown || pending.length > 0;
 	return <section className="dk-inv" aria-label="Inventory">
-		<div className="dk-kpis">{states.map((name, i) => <span data-stock={i} key={name}>{name} <b>{counts[i]}</b></span>)}</div>
-		<div className="dk-bar">
-			<div className="dk-tabs">{tabs.map((label, i) => <button key={label} aria-pressed={i === tab} onClick={() => setTab(i)}>{label}</button>)}</div>
-			<select aria-label="Category" value={category} onChange={e => setCategory(e.target.value)}>
-				<option value="">All categories</option>{categories.map(c => <option key={c}>{c}</option>)}
-			</select>
-			<input type="search" placeholder="Search SKU or product" aria-label="Search inventory" value={query} onChange={e => setQuery(e.target.value)} />
-		</div>
-		{!current && notice}
-		<div className="dk-scroll"><table>
-			<thead><tr>{heading("Product", "displayName")}{heading("SKU", "sku")}<th>Status</th><th>On hand</th><th>Held</th>{heading("Available", "available")}</tr></thead>
-			<tbody>{visible.map(row => <tr key={row.skuId ?? row.sku}>
-				<td><button className="dk-link" onClick={() => select(row.sku)}>{row.displayName}</button></td>
-				<td>{row.sku}</td><td><span data-stock={status(row)}>{states[status(row)]}</span></td>
-				<td>{row.skuId ? <div className="dk-line"><Stepper row={row} send={send} busy={!!unknown || pending.includes(row.skuId)} report={setMessage} />
-					<small>{unitLabel(row.unit)}</small></div> : <button onClick={() => select(row.sku)}>+ Track</button>}</td>
-				<td>{row.skuId ? row.reserved : "—"}</td><td><b>{row.skuId ? row.available : "—"}</b></td>
-			</tr>)}</tbody>
-		</table></div>
-		{!visible.length && <p>No matching SKUs.</p>}
-		{current && <Drawer key={current.skuId ?? current.sku} row={current} client={client} send={send} notice={notice}
-			busy={!!unknown || pending.includes(current.skuId ?? current.sku)} onClose={() => select()}
-			conflict={conflict?.row.skuId === current.skuId ? conflict : undefined} />}
+		{showTopNav && <nav className="dk-nav" aria-label="Inventory views">
+			<button aria-pressed={activeSection === "stock"} onClick={() => { setSection("stock"); setMessage(""); }}>Stock</button>
+			{poEnabled && <button aria-pressed={activeSection === "receiving"} onClick={() => { setSection("receiving"); setMessage(""); }}>Receiving</button>}
+			{transfersUnlocked && <button aria-pressed={activeSection === "transfers"} onClick={() => { setSection("transfers"); setMessage(""); }}>Transfers</button>}
+			<button aria-pressed={activeSection === "settings"} onClick={() => { setSection("settings"); setMessage(""); }}>Settings</button>
+		</nav>}
+		{activeSection === "stock" && <>
+			<div className="dk-kpis">{states.map((name, i) => <span data-stock={i} key={name}>{name} <b>{counts[i]}</b></span>)}</div>
+			<div className="dk-bar">
+				<div className="dk-tabs">{tabs.map((label, i) => <button key={label} aria-pressed={i === tab} onClick={() => setTab(i)}>{label}</button>)}</div>
+				<select aria-label="Category" value={category} onChange={e => setCategory(e.target.value)}>
+					<option value="">All categories</option>{categories.map(c => <option key={c}>{c}</option>)}
+				</select>
+				<input type="search" placeholder="Search SKU or product" aria-label="Search inventory" value={query} onChange={e => setQuery(e.target.value)} />
+			</div>
+			{!current && notice}
+			<div className="dk-scroll"><table>
+				<thead><tr>{heading("Product", "displayName")}{heading("SKU", "sku")}<th>Status</th><th>On hand</th><th>Held</th>{heading("Available", "available")}</tr></thead>
+				<tbody>{visible.map(row => <tr key={row.skuId ?? row.sku}>
+					<td><button className="dk-link" onClick={() => select(row.sku)}>{row.displayName}</button></td>
+					<td>{row.sku}</td><td><span data-stock={status(row)}>{states[status(row)]}</span></td>
+					<td>{row.skuId ? <div className="dk-line"><Stepper row={row} send={send} busy={!!unknown || pending.includes(row.skuId)} report={setMessage} />
+						<small>{unitLabel(row.unit)}</small></div> : <button onClick={() => select(row.sku)}>+ Track</button>}</td>
+					<td>{row.skuId ? row.reserved : "—"}</td><td><b>{row.skuId ? row.available : "—"}</b></td>
+				</tr>)}</tbody>
+			</table></div>
+			{!visible.length && <p>No matching SKUs.</p>}
+			{current && <Drawer key={current.skuId ?? current.sku} row={current} client={client} send={send} notice={notice}
+				busy={!!unknown || pending.includes(current.skuId ?? current.sku)} onClose={() => select()}
+				conflict={conflict?.row.skuId === current.skuId ? conflict : undefined} />}
+		</>}
+		{activeSection === "receiving" && <>
+			{notice}
+			<ReceivingView rows={rows} busy={busyAll} send={send} report={setMessage} />
+		</>}
+		{activeSection === "transfers" && <>
+			{notice}
+			<TransfersView rows={rows} locations={locations} transfers={transfers} busy={busyAll} send={send} />
+		</>}
+		{activeSection === "settings" && <>
+			{notice}
+			<SettingsView locations={locations} supportsLocations={supportsLocations} supportsReceiving={supportsReceiving}
+				poEnabled={poEnabled} poLocked={poLocked} onTogglePo={togglePo} busy={busyAll} send={send} />
+		</>}
 	</section>;
 }

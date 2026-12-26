@@ -1,11 +1,16 @@
 import { z } from "zod";
 import {
 	DEFAULT_DISPLAY, DEFAULT_UNIT, InventoryError, UNIT_OPTIONS, countDelta, quantity, statusByCode,
-	type AdminCommand, type CatalogItem, type InventoryAdminClient, type InventoryErrorCode,
-	type InventoryReceiptDto, type InventoryRowDto,
+	type AdminCommand, type AdminLocationDto, type AdminTransferDto, type CatalogItem, type InventoryAdminClient,
+	type InventoryErrorCode, type InventoryReceiptDto, type InventoryRowDto,
 } from "../../admin-contract/index.ts";
+import { createExecuteLocationCommand, createListLocations } from "../../application/location-registry.ts";
 import { executeSetOpeningBalanceInTransaction } from "../../application/set-opening-balance.ts";
-import { subtractExactDecimal } from "../../domain/exact-decimal.ts";
+import { compareExactDecimal, subtractExactDecimal } from "../../domain/exact-decimal.ts";
+import {
+	ARCHIVE_LOCATION_TYPE, CREATE_LOCATION_TYPE, InvalidLocationCommandError, RENAME_LOCATION_TYPE, RESTORE_LOCATION_TYPE,
+	type LocationCommandV1,
+} from "../../domain/location-registry.ts";
 import {
 	COMMAND_RESULT_SCHEMA, COMMAND_SCHEMA, RECEIPT_SCHEMA, digestCanonicalValue,
 	normalizeCommandPrincipal, normalizeSetOpeningBalanceCommand, type CommandPrincipal,
@@ -13,11 +18,19 @@ import {
 import type { SkuAdminReceipt, SkuAdminResult } from "../../domain/sku-admin.ts";
 import type { InventoryStore, InventoryTransaction } from "../../storage/inventory-store.ts";
 import { executeAdjustStockInTransaction, normalizeAdjustStockCommand } from "../stock-adjustment/index.ts";
+import {
+	CANCEL_STOCK_TRANSFER_TYPE, CREATE_STOCK_TRANSFER_TYPE, DISPATCH_STOCK_TRANSFER_TYPE,
+	InvalidStockTransferCommandError, RECEIVE_STOCK_TRANSFER_TYPE, STOCK_TRANSFER_LIST_MAX_LIMIT,
+	createExecuteStockTransferCommand,
+} from "../stock-transfer/index.ts";
 
 const id = z.string().min(1).max(256).refine(s => s.trim() === s);
+const nameField = z.string().trim().min(1).max(120);
+const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/u);
 const note = z.string().trim().max(500).optional();
 const display = z.strictObject({ mode: z.enum(["low", "always", "never"]), lowStockThreshold: z.number().nonnegative() });
 const versioned = { commandId: id, skuId: id, expectedVersion: id };
+const transferRef = z.strictObject({ commandId: id, transferId: id, expectedVersion: id });
 const delivery = z.strictObject({ ...versioned, quantity: z.string(), note });
 const inputs = {
 	track: z.strictObject({ commandId: id, sku: id, unit: z.enum(UNIT_OPTIONS), opening: z.string(), display, note }),
@@ -26,6 +39,22 @@ const inputs = {
 	revert: z.strictObject({ ...versioned, receiptId: id }),
 	setDisplay: z.strictObject({ ...versioned, display }),
 	untrack: z.strictObject(versioned),
+	createLocation: z.strictObject({ commandId: id, name: nameField }),
+	renameLocation: z.strictObject({ commandId: id, locationId: id, name: nameField }),
+	archiveLocation: z.strictObject({ commandId: id, locationId: id }),
+	restoreLocation: z.strictObject({ commandId: id, locationId: id }),
+	createTransfer: z.strictObject({
+		commandId: id,
+		originLocationId: id,
+		destinationLocationId: id,
+		lines: z.array(z.strictObject({ skuId: id, quantity: z.string() })).min(1).max(100),
+		expectedDispatchDate: isoDate,
+		expectedArrivalDate: isoDate,
+		note,
+	}),
+	dispatchTransfer: transferRef,
+	receiveTransfer: transferRef,
+	cancelTransfer: transferRef,
 };
 
 export function parseAdminInput<K extends keyof typeof inputs>(action: K, input: unknown): z.output<typeof inputs[K]> {
@@ -74,11 +103,69 @@ export function createInventoryAdmin({ store, siteId, poolId, locationId, return
 		sku: item.sku, displayName: id.parse(item.displayName), category: item.category,
 	}]));
 	if (products.size !== catalog.length) throw new TypeError("Duplicate catalog SKU.");
-	const deps = { now: () => new Date(), createReceiptId: () => crypto.randomUUID() };
+	const deps = {
+		store,
+		now: () => new Date(),
+		createReceiptId: () => crypto.randomUUID(),
+		createLocationId: () => `location_${crypto.randomUUID()}`,
+		createTransferId: () => `transfer_${crypto.randomUUID()}`,
+		createTransferReference: () => `ST-${crypto.randomUUID().slice(0, 8).toUpperCase()}`,
+	};
+	const executeLocation = createExecuteLocationCommand(deps);
+	const listPoolLocations = createListLocations({ store });
+	const executeTransfer = createExecuteStockTransferCommand(deps);
 	const active = (tx: InventoryTransaction) => [locationId, returnsId].every(key => tx.getLocation(key)?.status === "active");
 
-	async function mutate(request: AdminCommand) {
-		const command = { action: request.action, input: parseAdminInput(request.action, request.input) } as AdminCommand;
+	function mapRejection(code: string, message: string): never {
+		if (code === "location_not_found" || code === "transfer_not_found" || code === "sku_not_found" || code === "sku_not_registered") {
+			throw new InventoryError("NOT_FOUND", message);
+		}
+		if (code === "stale_version" || code === "version_conflict" || code === "expected_version_mismatch" || code === "transfer_version_conflict") {
+			throw new InventoryError("VERSION_CONFLICT", message);
+		}
+		throw new InventoryError("VALIDATION", message);
+	}
+
+	async function runLocation(command: LocationCommandV1) {
+		let result;
+		try {
+			result = await executeLocation(command, { principal });
+		} catch (error) {
+			if (error instanceof InvalidLocationCommandError) throw new InventoryError("VALIDATION", error.message);
+			throw error;
+		}
+		if (result.outcome === "rejected") mapRejection(result.code, result.message);
+		return { commandId: command.commandId, receiptId: result.receipt.receiptId, locationId: result.receipt.effect.after.locationId };
+	}
+
+	async function runTransferAction(
+		type: typeof DISPATCH_STOCK_TRANSFER_TYPE | typeof RECEIVE_STOCK_TRANSFER_TYPE | typeof CANCEL_STOCK_TRANSFER_TYPE,
+		raw: unknown,
+		action: "dispatchTransfer" | "receiveTransfer" | "cancelTransfer",
+	) {
+		const parsed = parseAdminInput(action, raw);
+		let result;
+		try {
+			result = await executeTransfer({
+				schema: COMMAND_SCHEMA,
+				commandId: parsed.commandId,
+				type,
+				context: { siteId, poolId },
+				payload: { transferId: parsed.transferId },
+				references: [],
+				expectedVersions: [{ transferId: parsed.transferId, version: parsed.expectedVersion }],
+			}, { principal });
+		} catch (error) {
+			if (error instanceof InvalidStockTransferCommandError) throw new InventoryError("VALIDATION", error.message);
+			throw error;
+		}
+		if (result.outcome === "rejected") mapRejection(result.code, result.message);
+		return { commandId: parsed.commandId, receiptId: result.receipt.receiptId };
+	}
+
+	type SkuAdminCommand = Extract<AdminCommand, { action: "track" | "adjust" | "receive" | "quarantine" | "revert" | "setDisplay" | "untrack" }>;
+	async function mutate(request: SkuAdminCommand) {
+		const command = { action: request.action, input: parseAdminInput(request.action, request.input) } as SkuAdminCommand;
 		const { commandId } = command.input;
 		const commandDigest = await digestCanonicalValue({ schema: "inventory.admin/v1", siteId, poolId, locationId, returnsId,
 			actor: { kind: principal.kind, id: principal.id }, ...command });
@@ -205,5 +292,158 @@ export function createInventoryAdmin({ store, siteId, poolId, locationId, return
 		revert: input => mutate({ action: "revert", input }),
 		setDisplay: input => mutate({ action: "setDisplay", input }),
 		untrack: input => mutate({ action: "untrack", input }),
+		listLocations: async (): Promise<AdminLocationDto[]> => {
+			const [activeList, archivedList] = await Promise.all([
+				listPoolLocations({ poolId, status: "active" }),
+				listPoolLocations({ poolId, status: "archived" }),
+			]);
+			return [...activeList.locations, ...archivedList.locations]
+				.filter(loc => loc.locationId !== returnsId)
+				.map(loc => ({
+					locationId: loc.locationId,
+					name: loc.name,
+					status: loc.status,
+					version: loc.version,
+					primary: loc.locationId === locationId,
+				}));
+		},
+		createLocation: async raw => {
+			const parsed = parseAdminInput("createLocation", raw);
+			return runLocation({
+				schema: COMMAND_SCHEMA,
+				commandId: parsed.commandId,
+				type: CREATE_LOCATION_TYPE,
+				context: { siteId, poolId },
+				payload: { name: parsed.name },
+				references: [],
+			});
+		},
+		renameLocation: async raw => {
+			const parsed = parseAdminInput("renameLocation", raw);
+			if (parsed.locationId === returnsId) throw new InventoryError("NOT_FOUND", "Location not found.");
+			const { commandId, receiptId } = await runLocation({
+				schema: COMMAND_SCHEMA,
+				commandId: parsed.commandId,
+				type: RENAME_LOCATION_TYPE,
+				context: { siteId, poolId, locationId: parsed.locationId },
+				payload: { name: parsed.name },
+				references: [],
+			});
+			return { commandId, receiptId };
+		},
+		archiveLocation: async raw => {
+			const parsed = parseAdminInput("archiveLocation", raw);
+			if (parsed.locationId === returnsId) throw new InventoryError("NOT_FOUND", "Location not found.");
+			if (parsed.locationId === locationId) throw new InventoryError("VALIDATION", "Cannot archive the primary fulfillment location.");
+			const { commandId, receiptId } = await runLocation({
+				schema: COMMAND_SCHEMA,
+				commandId: parsed.commandId,
+				type: ARCHIVE_LOCATION_TYPE,
+				context: { siteId, poolId, locationId: parsed.locationId },
+				payload: {},
+				references: [],
+			});
+			return { commandId, receiptId };
+		},
+		restoreLocation: async raw => {
+			const parsed = parseAdminInput("restoreLocation", raw);
+			if (parsed.locationId === returnsId) throw new InventoryError("NOT_FOUND", "Location not found.");
+			const { commandId, receiptId } = await runLocation({
+				schema: COMMAND_SCHEMA,
+				commandId: parsed.commandId,
+				type: RESTORE_LOCATION_TYPE,
+				context: { siteId, poolId, locationId: parsed.locationId },
+				payload: {},
+				references: [],
+			});
+			return { commandId, receiptId };
+		},
+		listTransfers: async (): Promise<AdminTransferDto[]> => {
+			const [openPage, donePage, managed] = await Promise.all([
+				store.listStockTransfers({ poolId, view: "open", limit: STOCK_TRANSFER_LIST_MAX_LIMIT }),
+				store.listStockTransfers({ poolId, view: "done", limit: STOCK_TRANSFER_LIST_MAX_LIMIT }),
+				store.listManagedSkus({ poolId }),
+			]);
+			const skuById = new Map(managed.map(sku => [sku.inventorySkuId, sku]));
+			return [...openPage.rows, ...donePage.rows].map(({ transfer, origin, destination }) => ({
+				transferId: transfer.transferId,
+				reference: transfer.reference,
+				status: transfer.status,
+				version: transfer.version,
+				originLocationId: transfer.originLocationId,
+				originName: origin.name,
+				destinationLocationId: transfer.destinationLocationId,
+				destinationName: destination.name,
+				expectedDispatchDate: transfer.expectedDispatchDate,
+				expectedArrivalDate: transfer.expectedArrivalDate,
+				dispatchedDate: transfer.dispatchedDate,
+				receivedDate: transfer.receivedDate,
+				note: transfer.note,
+				lines: transfer.lines.map(line => {
+					const found = skuById.get(line.skuId);
+					return {
+						skuId: line.skuId,
+						sku: found?.sku ?? line.skuId,
+						displayName: found?.displayName ?? line.skuId,
+						unit: line.quantity.unit,
+						quantity: line.quantity.value,
+					};
+				}),
+			}));
+		},
+		createTransfer: async raw => {
+			const parsed = parseAdminInput("createTransfer", raw);
+			if (parsed.originLocationId === returnsId || parsed.destinationLocationId === returnsId) {
+				throw new InventoryError("VALIDATION", "Transfers can only move stock between fulfillment locations.");
+			}
+			if (parsed.originLocationId === parsed.destinationLocationId) {
+				throw new InventoryError("VALIDATION", "Origin and destination locations must differ.");
+			}
+			const managed = await store.listManagedSkus({ poolId });
+			const skuById = new Map(managed.map(sku => [sku.inventorySkuId, sku]));
+			const seen = new Set<string>();
+			const lines = parsed.lines.map(line => {
+				if (seen.has(line.skuId)) throw new InventoryError("VALIDATION", "Duplicate SKU in transfer lines.");
+				seen.add(line.skuId);
+				const found = skuById.get(line.skuId);
+				if (!found) throw new InventoryError("NOT_FOUND", "Transfer SKU is not tracked.");
+				const value = quantity(line.quantity, found.unit);
+				if (compareExactDecimal(value, "0") <= 0) throw new InventoryError("VALIDATION", "Enter a positive transfer quantity.");
+				return { skuId: line.skuId, quantity: { value, unit: found.unit } };
+			});
+			let result;
+			try {
+				result = await executeTransfer({
+					schema: COMMAND_SCHEMA,
+					commandId: parsed.commandId,
+					type: CREATE_STOCK_TRANSFER_TYPE,
+					context: { siteId, poolId },
+					payload: {
+						reference: null,
+						originLocationId: parsed.originLocationId,
+						destinationLocationId: parsed.destinationLocationId,
+						lines,
+						note: parsed.note ?? null,
+						expectedDispatchDate: parsed.expectedDispatchDate,
+						expectedArrivalDate: parsed.expectedArrivalDate,
+					},
+					references: [],
+					expectedVersions: [],
+				}, { principal });
+			} catch (error) {
+				if (error instanceof InvalidStockTransferCommandError) throw new InventoryError("VALIDATION", error.message);
+				throw error;
+			}
+			if (result.outcome === "rejected") mapRejection(result.code, result.message);
+			return {
+				commandId: parsed.commandId,
+				receiptId: result.receipt.receiptId,
+				transferId: result.transfer.transferId,
+				reference: result.transfer.reference,
+			};
+		},
+		dispatchTransfer: raw => runTransferAction(DISPATCH_STOCK_TRANSFER_TYPE, raw, "dispatchTransfer"),
+		receiveTransfer: raw => runTransferAction(RECEIVE_STOCK_TRANSFER_TYPE, raw, "receiveTransfer"),
+		cancelTransfer: raw => runTransferAction(CANCEL_STOCK_TRANSFER_TYPE, raw, "cancelTransfer"),
 	};
 }

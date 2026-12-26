@@ -141,3 +141,116 @@ test("v1 requires host authorization and a distinct return location; a failed op
 	assert.equal((await row()).skuId, null);
 	assert.equal(db.prepare("SELECT count(*) AS n FROM inventory_balances").get().n, 0);
 });
+
+test("v1 SQLite HTTP: locations CRUD hides returns, protects primary, and blocks archiving non-empty location", async t => {
+	const { client, options, row, store } = await setup(t);
+	const initial = await client.listLocations();
+	assert.equal(initial.length, 1);
+	assert.equal(initial[0].locationId, options.locationId);
+	assert.equal(initial[0].primary, true);
+	assert.equal(initial.some(loc => loc.locationId === options.returnsId), false);
+
+	// Returns location cannot be mutated through the admin API
+	await assert.rejects(client.renameLocation({ commandId: crypto.randomUUID(), locationId: options.returnsId, name: "Hacked" }), { code: "NOT_FOUND" });
+	await assert.rejects(client.archiveLocation({ commandId: crypto.randomUUID(), locationId: options.returnsId }), { code: "NOT_FOUND" });
+	// Primary fulfillment location cannot be archived
+	await assert.rejects(client.archiveLocation({ commandId: crypto.randomUUID(), locationId: options.locationId }), { code: "VALIDATION" });
+
+	// Create, rename, archive, and restore a secondary location
+	const created = await client.createLocation({ commandId: crypto.randomUUID(), name: "East Warehouse" });
+	assert.ok(created.locationId);
+	await client.renameLocation({ commandId: crypto.randomUUID(), locationId: created.locationId, name: "East Hub" });
+	assert.equal((await client.listLocations()).find(l => l.locationId === created.locationId).name, "East Hub");
+
+	// Non-empty secondary location cannot be archived
+	await client.track(track("each", "10"));
+	const { skuId } = await row();
+	const { move } = fixture(store, options.poolId, options.siteId);
+	await move(skuId, created.locationId, "each", "2");
+	await assert.rejects(client.archiveLocation({ commandId: crypto.randomUUID(), locationId: created.locationId }), { code: "VALIDATION" });
+
+	// Empty secondary location archives and restores cleanly
+	const emptyLoc = await client.createLocation({ commandId: crypto.randomUUID(), name: "Overflow" });
+	await client.archiveLocation({ commandId: crypto.randomUUID(), locationId: emptyLoc.locationId });
+	assert.equal((await client.listLocations()).find(l => l.locationId === emptyLoc.locationId).status, "archived");
+	await client.restoreLocation({ commandId: crypto.randomUUID(), locationId: emptyLoc.locationId });
+	assert.equal((await client.listLocations()).find(l => l.locationId === emptyLoc.locationId).status, "active");
+});
+
+test("v1 SQLite HTTP: multi-location stock transfer create, dispatch, receive, cancel, CAS, and idempotency", async t => {
+	const { client, options, row, store, db } = await setup(t);
+	await client.track(track("each", "10"));
+	const { skuId } = await row();
+	const second = await client.createLocation({ commandId: crypto.randomUUID(), name: "West Depot" });
+
+	// Rejects returns location and identical origin/destination
+	await assert.rejects(client.createTransfer({
+		commandId: crypto.randomUUID(),
+		originLocationId: options.locationId,
+		destinationLocationId: options.returnsId,
+		lines: [{ skuId, quantity: "2" }],
+		expectedDispatchDate: "2026-06-01",
+		expectedArrivalDate: "2026-06-03",
+	}), { code: "VALIDATION" });
+	await assert.rejects(client.createTransfer({
+		commandId: crypto.randomUUID(),
+		originLocationId: options.locationId,
+		destinationLocationId: options.locationId,
+		lines: [{ skuId, quantity: "2" }],
+		expectedDispatchDate: "2026-06-01",
+		expectedArrivalDate: "2026-06-03",
+	}), { code: "VALIDATION" });
+
+	// Create transfer (idempotent on same commandId)
+	const createCmd = {
+		commandId: crypto.randomUUID(),
+		originLocationId: options.locationId,
+		destinationLocationId: second.locationId,
+		lines: [{ skuId, quantity: "4" }],
+		expectedDispatchDate: "2026-06-01",
+		expectedArrivalDate: "2026-06-03",
+		note: "Restock West Depot",
+	};
+	const created = await client.createTransfer(createCmd);
+	assert.deepEqual(await client.createTransfer(createCmd), created);
+
+	const listed1 = await client.listTransfers();
+	assert.equal(listed1.length, 1);
+	assert.equal(listed1[0].status, "created");
+	assert.equal(listed1[0].lines[0].sku, product.sku);
+	assert.equal((await row()).available, "6");
+
+	// Stale version rejected with VERSION_CONFLICT
+	await assert.rejects(client.dispatchTransfer({
+		commandId: crypto.randomUUID(),
+		transferId: created.transferId,
+		expectedVersion: "99",
+	}), { code: "VERSION_CONFLICT" });
+
+	// Dispatch -> Receive moves stock from Fulfillment (10 -> 6) to West Depot (0 -> 4)
+	await client.dispatchTransfer({ commandId: crypto.randomUUID(), transferId: created.transferId, expectedVersion: listed1[0].version });
+	const listed2 = await client.listTransfers();
+	assert.equal(listed2[0].status, "in_transit");
+	await client.receiveTransfer({ commandId: crypto.randomUUID(), transferId: created.transferId, expectedVersion: listed2[0].version });
+	const listed3 = await client.listTransfers();
+	assert.equal(listed3[0].status, "received");
+	assert.equal((await row()).onHand, "6");
+	const destBalance = await store.readBalance({ poolId: options.poolId, skuId, locationId: second.locationId });
+	assert.equal(destBalance.onHand.value, "4");
+
+	// Cancel transfer releases committed stock back to available
+	const secondTransfer = await client.createTransfer({
+		commandId: crypto.randomUUID(),
+		originLocationId: options.locationId,
+		destinationLocationId: second.locationId,
+		lines: [{ skuId, quantity: "2" }],
+		expectedDispatchDate: "2026-06-04",
+		expectedArrivalDate: "2026-06-05",
+	});
+	assert.equal((await row()).available, "4");
+	const openTransfer = (await client.listTransfers()).find(tr => tr.transferId === secondTransfer.transferId);
+	await client.cancelTransfer({ commandId: crypto.randomUUID(), transferId: secondTransfer.transferId, expectedVersion: openTransfer.version });
+	assert.equal((await row()).available, "6");
+	assert.equal((await client.listTransfers()).find(tr => tr.transferId === secondTransfer.transferId).status, "canceled");
+	assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+});
