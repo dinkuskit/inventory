@@ -188,10 +188,31 @@ function durableRejection(
 	return result;
 }
 
-function assertHoldUnit(transaction: InventoryTransaction, hold: ReservationRecord, balance: BalanceRecord) {
+// Both reserving and unpacking create an open hold. Packing the last unit
+// can leave the source empty long enough to archive it or untrack the SKU.
+function holdSource(transaction: InventoryTransaction, locationId: string, skuId: string) {
+	const location = transaction.getLocation(locationId);
+	if (location === null) {
+		return { code: "location_not_found", message: "The location does not exist in this inventory pool." } as const;
+	}
+	if (location.status !== "active") {
+		return { code: "location_not_active", message: "The location is archived and cannot hold stock." } as const;
+	}
+	const sku = transaction.getManagedSku(skuId);
+	if (sku === null) {
+		return { code: "sku_not_registered", message: "This SKU is not set up for inventory." } as const;
+	}
+	return { sku } as const;
+}
+
+function assertHoldUnit(
+	transaction: InventoryTransaction,
+	hold: ReservationRecord,
+	balance: BalanceRecord,
+	sku = transaction.getManagedSku(hold.skuId),
+) {
 	const unit = hold.quantity.unit;
-	if (unit !== hold.originalQuantity.unit || unit !== balance.onHand.unit ||
-		unit !== transaction.getManagedSku(hold.skuId)?.unit) {
+	if (unit !== hold.originalQuantity.unit || unit !== balance.onHand.unit || unit !== sku?.unit) {
 		throw new Error("Reservation, balance and SKU units disagree.");
 	}
 }
@@ -369,36 +390,11 @@ export function executeReserveStockInTransaction(
 		return result;
 	}
 
-	const location = transaction.getLocation(command.context.locationId);
-	if (location === null) {
-		return durableRejection(
-			transaction,
-			command.commandId,
-			commandDigest,
-			"location_not_found",
-			"The location does not exist in this inventory pool.",
-		);
+	const source = holdSource(transaction, command.context.locationId, command.payload.skuId);
+	if (source.code) {
+		return durableRejection(transaction, command.commandId, commandDigest, source.code, source.message);
 	}
-	if (location.status !== "active") {
-		return durableRejection(
-			transaction,
-			command.commandId,
-			commandDigest,
-			"location_not_active",
-			"The location is archived and cannot hold stock.",
-		);
-	}
-
-	const managedSku = transaction.getManagedSku(command.payload.skuId);
-	if (managedSku === null) {
-		return durableRejection(
-			transaction,
-			command.commandId,
-			commandDigest,
-			"sku_not_registered",
-			"This SKU is not set up for inventory.",
-		);
-	}
+	const managedSku = source.sku;
 	if (managedSku.unit !== command.payload.quantity.unit) {
 		return durableRejection(
 			transaction,
@@ -1267,12 +1263,16 @@ export function executeUnpackStockInTransaction(
 		locationId: current.locationId,
 		skuId: current.skuId,
 	};
+	const source = holdSource(transaction, key.locationId, key.skuId);
+	if (source.code) {
+		return durableRejection(transaction, command.commandId, commandDigest, source.code, source.message);
+	}
 	const before = transaction.getBalance(key);
 	if (before === null) {
 		throw new Error("A packed reservation is missing its balance row.");
 	}
 
-	assertHoldUnit(transaction, current, before);
+	assertHoldUnit(transaction, current, before, source.sku);
 	const after = applyUnpackDelta(before, packedQuantity);
 	const unpackedAt = committedAtFrom(dependencies.now);
 	assertReservationTransition(current.status, "not_shipped");

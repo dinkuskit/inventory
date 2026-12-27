@@ -74,6 +74,35 @@ it("one pool, no network: atomic checkout, fulfillment, quarantined returns and 
 	});
 });
 
+it("unpack cannot restore a hold at an archived location, even on retry after restore", async () => {
+	const poolId = "pool_unpack_archive";
+	await runInDurableObject(env.INVENTORY_POOLS.getByName(poolId), async (_instance, { storage }) => {
+		const connect = () => fixture(createCloudflareSqliteInventoryStore({ storage, poolId }), poolId);
+		const { api, execution, command, location, register, move, stock, port, binding } = connect();
+		const source = await location("Pop-up");
+		const { inventorySkuId: skuId } = (await api.registerManagedSku(register("ITEM", "each"), execution)).inventorySku;
+		await move(skuId, source, "each", "2");
+		const checkout = port(source);
+		const { ticketIds: [reservationId] } = await checkout.reserve({
+			operationId: "order", binding: binding(source), requirements: [{ skuId, quantity: 2, allowBackorders: false }],
+		});
+		expect((await checkout.pack(command("stock.pack", { reservationId }))).outcome).toBe("packed");
+		const empty = await stock(skuId, source);
+		expect((await api.archiveLocation(command("location.archive", {}, source), execution)).outcome).toBe("committed");
+		const unpack = command("stock.unpack", { reservationId });
+		const rejected = await checkout.unpack(unpack);
+		expect(rejected).toMatchObject({ outcome: "rejected", code: "location_not_active" });
+
+		await api.restoreLocation(command("location.restore", {}, source), execution);
+		const restarted = connect().port(source);
+		expect(await restarted.unpack(unpack)).toEqual(rejected);
+		expect(await stock(skuId, source)).toEqual(empty);
+		expect((await restarted.unpack(command("stock.unpack", { reservationId }))).outcome).toBe("unpacked");
+		const restored = await stock(skuId, source);
+		expect([restored.onHand.value, restored.reserved.value]).toEqual(["2", "2"]);
+	});
+});
+
 it("widens a populated each-only v9 registry once, preserving command, identity, balance and history", async () => {
 	const poolId = "pool_local_legacy";
 	const pool = env.INVENTORY_POOLS.getByName(poolId);

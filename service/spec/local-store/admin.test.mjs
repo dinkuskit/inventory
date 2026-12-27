@@ -118,6 +118,29 @@ test("holds fence count, revert and archive, including active tickets with incon
 	await assert.rejects(client.untrack(cas(await row())), { code: "RESERVED_NONZERO" });
 });
 
+test("unpack rejects an untracked ticket identity even after the same code is tracked again", async t => {
+	const { client, row, port, binding, store, options } = await setup(t);
+	const { command } = fixture(store);
+	await client.track(track("each", "2"));
+	const { skuId } = await row();
+	const { ticketIds: [reservationId] } = await port.reserve({
+		operationId: "order", binding, requirements: [{ skuId, quantity: 2, allowBackorders: false }],
+	});
+	const packed = await port.pack(command("stock.pack", { reservationId }));
+	assert.equal(packed.outcome, "packed");
+	await client.untrack(cas(await row()));
+	await client.track(track("each", "3"));
+	const replacement = await row();
+	assert.notEqual(replacement.skuId, skuId);
+
+	const unpack = command("stock.unpack", { reservationId });
+	const rejected = await port.unpack(unpack);
+	assert.partialDeepStrictEqual(rejected, { outcome: "rejected", code: "sku_not_registered" });
+	assert.deepEqual(await port.unpack(unpack), rejected);
+	assert.deepEqual(await store.runTransaction(options.poolId, tx => tx.getReservation(reservationId)), packed.reservation);
+	assert.deepEqual(await row(), replacement);
+});
+
 test("archive refuses stock at a location outside the displayed counts and stale stock versions", async t => {
 	const { client, options, row, store } = await setup(t);
 	await client.track(track());
