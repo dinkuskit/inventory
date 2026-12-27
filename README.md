@@ -43,12 +43,21 @@ Kit views. The grid, inline counts, display editor, linked reverts and archive
 controls are not embedded in those views; #108 tracks host integration and
 follow-up warehouse screens.
 
-## Install the beta
+## Install Inventory
 
-Install the prerelease with `npm install @dinkuskit/inventory@beta`. The npm
-`beta` tag points to `0.1.0-beta.2`; `latest` still points to `0.0.0`, which
-reserves the package name. In the EmDash Registry, the beta plugin is
-`dinkus-inventory-beta`.
+In the EmDash Registry, choose **DinkusKit Inventory** for stable releases or
+**DinkusKit Inventory (Beta)** for prereleases. For the CLI or an npm-based
+integration, use the npm command for your channel.
+
+| Channel | EmDash Registry slug | npm install command |
+| --- | --- | --- |
+| Stable | `dinkus-inventory` | `npm install @dinkuskit/inventory@latest` |
+| Beta | `dinkus-inventory-beta` | `npm install @dinkuskit/inventory@beta` |
+
+Check `npm view @dinkuskit/inventory dist-tags` before choosing a prerelease.
+The `beta` tag can point to an older version than `latest`. The separate
+`dinkus-inventory-beta` slug is for the Registry. Both npm channels use the
+plugin ID `dinkus-inventory`.
 
 See [what ships and where it runs](https://dinkuskit.com/docs/developers/contribute#what-ships-and-where-it-runs)
 for the boundaries between Registry plugins, hosted services, the template,
@@ -64,8 +73,12 @@ offer features the Registry build lacks, except temporary gaps listed here with
 the work that closes them. The project owner set this rule on 2026-10-08.
 
 Inventory's plugin is the sandboxed Block Kit plugin at the root of this
-repository. Installing the plugin does not deploy the Inventory service in
-`service/`. For each deployment, verify the Registry publisher identity and
+repository. Neither the Registry plugin nor the npm package installs or
+deploys the ledger in `service/`. To try the single-store adapter, follow the
+[local pool guide](https://github.com/dinkuskit/inventory/blob/main/docs/implementation/local-pool-units.md#verify-locally)
+from a checkout of this repository.
+
+For each deployment, verify the Registry publisher identity and
 make sure the plugin's declared hosts match the account and Inventory
 endpoints. See [release setup](docs/RELEASING.md#one-time-setup-owner).
 
