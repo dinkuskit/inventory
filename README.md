@@ -45,19 +45,14 @@ follow-up warehouse screens.
 
 ## Install Inventory
 
-In the EmDash Registry, choose **DinkusKit Inventory** for stable releases or
-**DinkusKit Inventory (Beta)** for prereleases. For the CLI or an npm-based
-integration, use the npm command for your channel.
+Most EmDash sites install **DinkusKit Inventory** (`dinkus-inventory`) directly
+from the EmDash Plugin Registry (`dinkus-inventory-beta` is its test channel).
+For the CLI, local testing, or programmatic integration, install the npm
+package:
 
-| Channel | EmDash Registry slug | npm install command |
-| --- | --- | --- |
-| Stable | `dinkus-inventory` | `npm install @dinkuskit/inventory@latest` |
-| Beta | `dinkus-inventory-beta` | `npm install @dinkuskit/inventory@beta` |
-
-Check `npm view @dinkuskit/inventory dist-tags` before choosing a prerelease.
-The `beta` tag can point to an older version than `latest`. The separate
-`dinkus-inventory-beta` slug is for the Registry. Both npm channels use the
-plugin ID `dinkus-inventory`.
+```bash
+npm install @dinkuskit/inventory
+```
 
 See [what ships and where it runs](https://dinkuskit.com/docs/developers/contribute#what-ships-and-where-it-runs)
 for the boundaries between Registry plugins, hosted services, the template,
