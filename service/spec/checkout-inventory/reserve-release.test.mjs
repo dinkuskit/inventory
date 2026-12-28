@@ -1056,6 +1056,16 @@ test("reserved ticket ids follow the request's stock-line order and merge same-S
 		["sku_hat", "3"],
 	]);
 	assert.deepEqual(await port.reserve(shirtFirst), reserved);
+	// The first shirt still sets ticket order when normalization merges it with a later line.
+	const split = {
+		...shirtFirst,
+		requirements: [
+			{ skuId: " sku_shirt ", quantity: 1, allowBackorders: false },
+			{ skuId: "sku_hat", quantity: 3, allowBackorders: false },
+			{ skuId: "sku_shirt", quantity: 1, allowBackorders: false },
+		],
+	};
+	assert.deepEqual(await port.reserve(split), reserved);
 	await store.close();
 });
 

@@ -855,10 +855,12 @@ function ticketIdsInStockLineOrder(
 	const bySku = new Map(reservations.map((hold) => [hold.skuId, hold.reservationId]));
 	const ordered: string[] = [];
 	for (const requirement of request.requirements) {
-		const ticketId = bySku.get(requirement.skuId);
+		// Match the SKU identity used by normalizeStockRequest before merging lines.
+		const skuId = requirement.skuId.trim();
+		const ticketId = bySku.get(skuId);
 		if (ticketId === undefined) continue;
 		ordered.push(ticketId);
-		bySku.delete(requirement.skuId);
+		bySku.delete(skuId);
 	}
 	return [...ordered, ...bySku.values()];
 }
