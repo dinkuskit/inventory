@@ -42,6 +42,7 @@ function checkDevelopmentCommand(example, [program, command, ...args]) {
 		if (command === "run" && args.length === 1 && Object.hasOwn(pkg.scripts, args[0])) return;
 		if (command === "ls" && args.length === 2 && args[1] === "--depth=0" &&
 			Object.hasOwn({ ...pkg.dependencies, ...pkg.devDependencies }, args[0])) return;
+		if (command === "install" && args.length === 1 && args[0] === pkg.name) return;
 	} else if (program.startsWith("bin/") && Object.values(pkg.scripts).includes(example)) {
 		accessSync(new URL(program, root), constants.X_OK);
 		return;
