@@ -487,7 +487,7 @@ test("D20: allowed replay always targets connection.endpoint + CANONICAL_CONFIRM
 					stateHome: caseDir,
 					fetchImpl: async (url, init) => {
 						assert.equal(new URL(url).href, `${ENDPOINT}/tenant${CANONICAL_CONFIRM_PATHS[command]}`);
-						assert.equal(init.redirect, "error");
+						assert.equal(init.redirect, "manual");
 						assert.equal(init.headers["x-inventory-site"], SITE_ID);
 						assert.equal(init.headers.authorization, `Bearer ${TOKEN}`);
 						assert.equal(init.body, rawBody);

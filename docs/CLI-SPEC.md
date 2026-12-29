@@ -296,7 +296,8 @@ live settlements and offline closed-record resolution. On an already-closed
 record, `commands resolve` verifies the record locally with zero credentials or
 network requests and preserves the exact `outcome`, `receipt` (at `.receipt` as
 well as `.data.terminal.receiptId`), `rejection`, stored error code, and exit
-status (`0` for `committed`, `1` for `rejected`, `4` for `blocked`/`refused`).
+status (`0` for `committed`, `1` for `rejected` or HTTP `400` `refused`, `4` for
+`blocked` or gate/auth `refused`).
 
 `--plain` emits one record per line. Fields are ordered and documented per
 command as tab-separated `key=value` pairs; tabs, newlines, and backslashes in
@@ -352,7 +353,7 @@ also requires runtime connection authorization (`resolveConnection`): it rejects
 `project` endpoint sources, requires `DINKUS_INVENTORY_TOKEN` and
 `--site`/profile site context, verifies exact equality with the pending
 record's `endpoint` and `context.siteId`, derives the route statically from
-`record.command`, and enforces `redirect: "error"` on every HTTP request.
+`record.command`, and enforces `redirect: "manual"` with fail-closed `3xx` rejection on every HTTP request.
 GrillTrack decision `inventory-cli-token-endpoint-001` added the project-config
 rule to the locked v1 contract.
 
@@ -484,8 +485,9 @@ exits `0` and returns the full receipt at `.receipt`.
 
 If the local record is already closed, `resolve` decodes and returns the saved
 terminal result offline without sending a request, even without an access token
-or connection config (`0` for `committed`, `1` for `rejected`, `4` for
-`blocked`/`refused`). For a saved commit, both `.receipt` and
+or connection config (`0` for `committed`, `1` for `rejected` or HTTP `400`
+`refused`, `4` for `blocked` or gate/auth `refused`). For a saved commit, both
+`.receipt` and
 `.data.terminal.receiptId` carry the receipt identity:
 
 ```json
@@ -563,8 +565,9 @@ Scaffold decisions that the locked contract leaves open:
   mismatch or `stale_version`), never retried as new.
 - Requests send `Authorization: Bearer $DINKUS_INVENTORY_TOKEN` and
   `x-inventory-site: <site>`, which the service matches against the token.
-  Every request sets `redirect: "error"` inside `createHttp` and never follows
-  HTTP `3xx` redirects.
+  Every request sets `redirect: "manual"` inside `createHttp` (portable across
+  Node.js and Cloudflare Workers) and rejects any `3xx` or `opaqueredirect`
+  response without ever following redirects.
 - **Pending envelope v2 & checksum boundary:** New pending records use
   `dinkuskit.inventory.cli-pending/v2` with a SHA-256 `digest` over the ordered
   tuple `[schema, commandId, command, endpoint, path, siteId, poolId, locationId, body]`.
@@ -572,7 +575,7 @@ Scaffold decisions that the locked contract leaves open:
   authentication boundary. Credential protection is enforced by runtime
   `resolveConnection`, exact `endpoint`/`siteId` equality, static confirm path
   mapping (`stock.set-initial` -> `/v1/stock/opening/confirm`, `stock.adjust` ->
-  `/v1/stock/adjust/confirm`), and `redirect: "error"`.
+  `/v1/stock/adjust/confirm`), and `redirect: "manual"` with fail-closed `3xx` rejection.
 - **Legacy `v1` continuity & shared-directory upgrades:** Existing
   `dinkuskit.inventory.cli-pending/v1` records remain readable after verifying
   their `body` SHA-256 digest and all structural, identity, routing, and
