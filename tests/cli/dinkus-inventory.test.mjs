@@ -245,6 +245,33 @@ test("the token is never sent to an endpoint from project config", async () => {
 	assert.equal(fromUser.calls.length, 1);
 });
 
+test("receipts list warns only on a partial history, without changing the output records", async (t) => {
+	const stateHome = mkdtempSync(join(tmpdir(), "inventory-receipts-"));
+	t.after(() => rmSync(stateHome, { recursive: true, force: true }));
+	const receipt = { receiptId: "rcpt_recent", type: "stock.adjust", committedAt: "2026-01-01T12:00:00.000Z", commandId: "cmd_recent" };
+	const cursor = { receiptId: receipt.receiptId, committedAt: receipt.committedAt };
+	for (const flags of [[], ["--plain"], ["--json"]]) {
+		const list = (next) => run([...CONTEXT_FLAGS, "receipts", "list", ...flags], {
+			stateHome,
+			service: fakeService({ "GET /v1/receipts": () => json(200, { receipts: [receipt], next }) }),
+		});
+		const complete = await list(null);
+		assert.equal(complete.code, EXIT.ok);
+		assert.equal(complete.stderr, "");
+		const partial = await list(cursor);
+		assert.equal(partial.code, EXIT.ok);
+		assert.match(partial.stderr, /older receipts/i);
+		assert.match(partial.stderr, /commands resolve/);
+		assert.deepEqual(partial.calls.map(({ url }) => url.pathname), ["/v1/status", "/v1/receipts"]);
+		assert.match(partial.stdout, /rcpt_recent/);
+		if (flags.includes("--json")) {
+			assert.deepEqual(oneJsonDocument(partial.stdout).data, { receipts: [receipt], next: cursor });
+		} else {
+			assert.equal(partial.stdout, complete.stdout);
+		}
+	}
+});
+
 test("plain output is one escaped record per line", async () => {
 	const result = await run(["--site", "site_demo", "locations", "list", "--plain"]);
 	assert.equal(result.code, EXIT.ok);

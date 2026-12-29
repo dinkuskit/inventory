@@ -510,8 +510,16 @@ or connection config (`0` for `committed`, `1` for `rejected` or HTTP `400`
 }
 ```
 
-`show` returns the same saved summary with `outcome: "ok"`. To find the full
-receipt again, use `receipts list` for the affected pool and location.
+`show` returns the saved summary with `outcome: "ok"`. If the local record
+includes the full receipt, `resolve --json` returns it at `.receipt`. Older
+records may have only the receipt ID.
+
+`receipts list` shows up to 50 stock receipts, newest first, for the selected
+location or across the pool. In `--json` output, a non-null `.data.next` means
+there are older receipts. The CLI warns on stderr in all output modes. The hosted
+route doesn't accept a continuation cursor yet, so the list can't rule out a
+commit. For an unknown outcome, use `commands resolve` with the original ID
+and connection. Don't submit a replacement because the receipt is missing.
 
 ## Acceptance checks for the executable slice
 

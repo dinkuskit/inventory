@@ -218,6 +218,9 @@ export async function receiptsList(ctx) {
 	return {
 		context: { ...context, locationId },
 		data: history,
+		notes: history.next ? [
+			"Older receipts are not shown. For a pending command, run dinkus-inventory commands resolve <command-id> with the original ID instead of submitting a replacement.",
+		] : [],
 		human: table(["RECEIPT", "TYPE", "COMMITTED", "COMMAND"], receipts.map((receipt) => [receipt.receiptId, receipt.type, receipt.committedAt, receipt.commandId])),
 		plain: receipts.map((receipt) => [["receiptId", receipt.receiptId], ["type", receipt.type], ["committedAt", receipt.committedAt], ["commandId", receipt.commandId]]),
 	};
