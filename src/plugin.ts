@@ -317,9 +317,10 @@ function isConfirmationFailureCode(code: string): boolean {
 function btn(action_id: string, label: string, value?: unknown) { return { type: "button" as const, action_id, label, value: value !== undefined ? value : undefined }; }
 function button(action_id: string, label: string, value?: unknown): Block { return { type: "actions", elements: [btn(action_id, label, value)] }; }
 function twoButtons(a1: string, l1: string, v1: unknown, a2: string, l2: string, v2: unknown): Block { return { type: "actions", elements: [btn(a1, l1, v1), btn(a2, l2, v2)] }; }
-function terminalPage(title: string, desc: string, clearAction: string, cmdId: string, isAlert?: boolean) {
+function terminalPage(title: string, desc: string, clearAction: string, cmdId: string, isAlert?: boolean, detail?: string) {
 	return page([
 		{ type: "banner", ...(isAlert ? { variant: "alert" } : {}), title, description: desc },
+		...(detail ? [context(detail)] : []),
 		twoButtons(clearAction, "Back to Inventory", cmdId, "refresh", "Refresh Inventory", undefined),
 	]);
 }
@@ -774,7 +775,10 @@ async function executeLocationMoveConfirm(ctx: PluginContext, adminId: string, t
 				receipt: z.optional(z.object({ receiptId: z.string(), committedAt: z.string() })),
 			}).parse(body);
 			if (raw.commandId !== commandId) return null;
-			return { ok: res.ok, status: res.status, raw };
+			const shortageCode = res.status === 409 && raw.schema === "dinkuskit.inventory.command-result/v1" &&
+				raw.outcome === "rejected" && raw.code === "insufficient_available" && typeof raw.message === "string"
+				? raw.code : undefined;
+			return { ok: res.ok, shortageCode, raw };
 		} catch { return null; }
 	};
 
@@ -805,12 +809,11 @@ async function executeLocationMoveConfirm(ctx: PluginContext, adminId: string, t
 			expectedArrivalDate: frozen.planningDate,
 		}, []);
 		if (!res) return render(ctx, adminId);
-		if (res.status === 409 && res.raw?.schema === "dinkuskit.inventory.command-result/v1" &&
-			res.raw.outcome === "rejected" && res.raw.code === "insufficient_available" && typeof res.raw.message === "string") {
+		if (res.shortageCode) {
 			// Create made no stock changes. Keep the form values, not a retryable command.
 			await updateKv({
 				status: "rejected", initiatingAdminId: frozen.initiatingAdminId, commandId: frozen.commandId,
-				code: res.raw.code, message: res.raw.message, draft: s.moveDraftSchema.parse(frozen),
+				code: res.shortageCode, message: res.raw.message, draft: s.moveDraftSchema.parse(frozen),
 			});
 			return render(ctx, adminId);
 		}
@@ -825,6 +828,13 @@ async function executeLocationMoveConfirm(ctx: PluginContext, adminId: string, t
 		if (tver === ver) {
 			const res = await send(`transfer.${step}`, step, { transferId: tid }, [{ transferId: tid, version: ver }]);
 			if (!res) return render(ctx, adminId);
+			if (step === "dispatch" && res.shortageCode) {
+				// Keep the ID in the existing message so older builds can still show and dismiss it.
+				return fail({
+					code: res.shortageCode,
+					message: `Not enough stock to dispatch. Inventory did not release the committed stock. Check this transfer before starting another move:\n${tid}`,
+				}, "transfer_dispatch_failed");
+			}
 			if (!res.ok || res.raw?.outcome === "rejected") return fail(res.raw, `transfer_${step}_failed`);
 			if (step === "receive") {
 				const r = res.raw?.receipt;
@@ -963,7 +973,9 @@ async function render(ctx: PluginContext, adminId: string, draft?: StockPreviewD
 				}
 			} catch { /* Keep the saved rejection visible if the choices cannot be loaded. */ }
 		}
-		return terminalPage("Location move rejected", `Rejected code: ${move.code}. ${move.message ?? ""}`, "clear_location_move_result", move.commandId, true);
+		// Give the transfer ID the full line width outside the inset alert on narrow screens.
+		const [reason, ...detail] = (move.message ?? "").split("\n");
+		return terminalPage("Location move rejected", `Rejected code: ${move.code}. ${reason}`, "clear_location_move_result", move.commandId, true, detail.join("\n"));
 	}
 
 	// Check for active stock adjustment intent first

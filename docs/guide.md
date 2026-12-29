@@ -189,11 +189,17 @@ reasoned destination adjustment after full receipt. Every command is versioned,
 idempotent, actor-bearing, and committed with its immutable receipt. Partial
 receipt and Received reversion remain later slices.
 
-The Inventory Admin **Preview location move** form uses the existing Create,
-Dispatch and Receive commands for a single SKU. If Create refuses the move
-because the origin does not have enough available stock, nothing moved. The
-administrator who started the move can edit the retained form and must preview
-and confirm again. If the outcome is unknown, retry the original move instead.
+The Inventory Admin **Preview location move** form uses three separate commands
+for one SKU: Create, Dispatch and Receive. Check which step stopped:
+
+- **Not enough stock to move**: Create was refused. No stock was committed.
+  Edit the retained form, then preview and confirm again.
+- **Not enough stock to dispatch**: Create succeeded. Dispatch was refused,
+  but Dispatch did not release the stock committed at the source. Copy the
+  transfer ID before selecting **Back to Inventory**. Check that transfer
+  before starting another move. Dismissing the message does not cancel it.
+- **Outcome unknown / pending**: use **Retry move** on the original request.
+  Do not start a second move.
 
 The platform-neutral transfer read surface now also lists either Open or Done
 work for one explicit active location or for All Locations. Open contains

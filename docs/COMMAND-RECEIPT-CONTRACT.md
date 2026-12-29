@@ -293,15 +293,24 @@ origin outgoing-transfer-committed, reduces origin available, and adds the
 quantity to destination expected. Full update atomically releases all prior
 Created effects and applies the replacement. Cancel records a Canceled transfer
 and releases those planning effects; it never deletes the record or prior
-receipts. Negative origin availability is allowed and returned with an exact
-warning. Contextual transfer read adds the current Created quantity back when
-calculating origin movable stock, so customer reservations and other transfers
-have priority without counting the current transfer twice.
+receipts. A transfer read adds the current Created quantity back when calculating
+origin movable stock, so customer reservations and other transfers have priority
+without counting the current transfer twice.
+
+Create and update reject a new or increased shortage at the origin with
+`insufficient_available`. An edit that reduces an existing shortage can commit
+with a `negative_available` warning. For example, if a count finds only three
+units available to move, reducing a commitment from five to four helps, but
+four still cannot ship.
 
 Dispatch requires a positive quantity on every line. It atomically removes the
 origin outgoing commitment, decrements origin on-hand, moves destination
 expected into destination in-transit, and records the trusted automatic
-dispatch timestamp. Insufficient movable stock warns but does not block.
+dispatch timestamp. If movable stock is short, Dispatch rejects with
+`insufficient_available`. The transfer stays Created. Its outgoing and expected
+quantities remain committed. Replaying that command ID returns the same
+rejection even after a restock. For a new dispatch attempt, check the original
+transfer and use its current version with a new command ID.
 Reopen atomically reverses those effects, leaves destination on-hand unchanged,
 clears the current dispatch timestamp, and accepts an optional free-text reason.
 Prior dispatch and reopen actor/timestamp facts remain in immutable receipts.

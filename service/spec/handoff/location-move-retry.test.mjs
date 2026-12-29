@@ -5,6 +5,7 @@ import plugin from "../../../src/plugin.ts";
 import { createSetOpeningBalance } from "../../src/application/set-opening-balance.ts";
 import { createHostedInventoryHandler } from "../../src/cloudflare/hosted-worker.ts";
 import { createCloudflareSqliteInventoryStore } from "../../src/storage/cloudflare-sqlite-inventory-store.ts";
+import { fixture as localStore } from "../helpers/local-store-fixture.mjs";
 import { createFixtureLocation } from "../helpers/location-fixture.mjs";
 import { createFixtureManagedSku } from "../helpers/managed-sku-fixture.mjs";
 
@@ -88,6 +89,52 @@ async function transferReceiptTypes(handle) {
 	expect(response.status).toBe(200);
 	return (await response.json()).receipts.map(row => row.type).filter(type => type.startsWith("transfer.")).sort();
 }
+
+test("a refused dispatch identifies the transfer that still commits the stock", async () => {
+	const state = await fixture("shortage");
+	const steps = [];
+	const admin = input => plugin.routes.admin.handler({ input, user }, {
+		site: { url: site }, url: path => site + path, kv: state.kv, settings: state.settings,
+		http: { async fetch(url, init) {
+			const request = new Request(url, init);
+			if (new URL(url).pathname === "/v1/transfers") {
+				const { command } = await request.clone().json();
+				steps.push(command.type);
+				if (steps.length === 2) throw new Error("Dispatch not sent");
+			}
+			return state.handle(request);
+		} },
+	});
+	vi.useFakeTimers({ toFake: ["Date"] });
+	try {
+		vi.setSystemTime(new Date(start));
+		await admin({ type: "form_submit", action_id: "preview_location_move", values: {
+			from_location_id: state.origin, to_location_id: destination, sku_id: skuId, quantity_value: "2",
+		} });
+		const { commandId } = await state.kv.get(intentKey);
+		const action = action_id => admin({ type: "block_action", action_id, value: commandId });
+		await action("confirm_location_move");
+		const { transferId } = await state.kv.get(intentKey);
+		expect(transferId).toBeTruthy();
+		await runInDurableObject(state.pool, async (_, { storage }) => {
+			const store = createCloudflareSqliteInventoryStore({ storage, poolId: state.poolId });
+			await localStore(store, state.poolId, "site_move_shortage").move(skuId, state.origin, "each", "-2", "Damaged stock");
+		});
+		const blocked = await action("retry_location_move");
+		const banner = blocked.blocks.find(block => block.type === "banner");
+		expect(banner.title).toBe("Location move rejected");
+		expect(blocked.blocks).toContainEqual({ type: "context", text: transferId });
+		expect(banner.description).toContain("did not release");
+		expect((await admin({ type: "page_load", page: "/inventory" })).blocks).toEqual(blocked.blocks);
+		await action("clear_location_move_result");
+		expect(steps).toEqual(["transfer.create", "transfer.dispatch", "transfer.dispatch"]);
+		expect(await transferReceiptTypes(state.handle)).toEqual(["transfer.create"]);
+		expect(await readStocks(state)).toMatchObject({
+			origin: { onHand: 1, available: -1, outgoingTransferCommitted: 2 },
+			destination: { onHand: 0, expected: 2, inTransit: 0 },
+		});
+	} finally { vi.useRealTimers(); }
+});
 
 test.each([
 	["same-day", sameDay, "reply-lost"],
