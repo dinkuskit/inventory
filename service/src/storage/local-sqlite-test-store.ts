@@ -16,6 +16,7 @@ import type { InventoryStockReceiptV2 } from "../domain/inventory-read.ts";
 import { managedSkuUnit, type ManagedSkuRecord } from "../features/managed-sku/index.ts";
 import { sqliteSkuAdmin, visibleBalance } from "./sqlite-sku-admin.ts";
 import { managedSkuTable, widenManagedSkuUnits } from "./managed-sku-schema.ts";
+import { buildListReceiptsSql, ensureReceiptHistoryIndexes } from "./receipt-history-schema.ts";
 import type {
 	ReadStockTransferInput,
 	StockTransferRecord,
@@ -1100,6 +1101,7 @@ export class LocalSqliteTestInventoryStore implements InventoryStore {
 					REFERENCES inventory_command_results(command_id)
 			) STRICT;
 			`);
+				ensureReceiptHistoryIndexes((statement) => database.exec(statement));
 				const metadata = database.prepare(
 					`INSERT INTO inventory_storage_metadata (key, value)
 			 VALUES (?, ?)`,
@@ -1136,6 +1138,7 @@ export class LocalSqliteTestInventoryStore implements InventoryStore {
 				database.exec("BEGIN IMMEDIATE");
 				const table = database.prepare("SELECT sql FROM sqlite_schema WHERE name = 'inventory_skus'").get();
 				widenManagedSkuUnits(String(table?.sql), (statement) => database.exec(statement));
+				ensureReceiptHistoryIndexes((statement) => database.exec(statement));
 				database.exec("COMMIT");
 			}
 			this.#database = database;
@@ -1462,64 +1465,9 @@ export class LocalSqliteTestInventoryStore implements InventoryStore {
 	async listReceipts(
 		query: ListReceiptsQuery,
 	): Promise<readonly InventoryStockReceiptV2[]> {
-		const clauses = [
-			"json_extract(receipt_json, '$.context.poolId') = ?",
-			`json_extract(receipt_json, '$.type') IN (
-				'stock.opening_balance',
-				'stock.adjust',
-				'stock.reserve',
-				'stock.release',
-				'stock.pack',
-				'stock.pack_all',
-				'stock.pack_some',
-				'stock.unpack',
-				'stock.deliver',
-				'stock.undo_deliver',
-				'transfer.create',
-				'transfer.update',
-				'transfer.cancel',
-				'transfer.dispatch',
-				'transfer.receive',
-				'transfer.reopen'
-			)`,
-		];
-		const bindings: Array<string | number> = [query.poolId];
-		if (query.locationId !== undefined) {
-			clauses.push(
-				`EXISTS (
-					SELECT 1
-					FROM json_each(inventory_receipts.receipt_json, '$.effects') AS effect
-					WHERE json_extract(effect.value, '$.locationId') = ?
-				)`,
-			);
-			bindings.push(query.locationId);
-		}
-		if (query.before !== undefined) {
-			clauses.push(
-				`(
-					json_extract(receipt_json, '$.committedAt') < ? OR
-					(
-						json_extract(receipt_json, '$.committedAt') = ? AND
-						receipt_id < ?
-					)
-				)`,
-			);
-			bindings.push(
-				query.before.committedAt,
-				query.before.committedAt,
-				query.before.receiptId,
-			);
-		}
-		bindings.push(query.limit);
+		const { sql, bindings } = buildListReceiptsSql(query);
 		const rows = this.#openDatabase()
-			.prepare(
-				`SELECT receipt_json
-				 FROM inventory_receipts
-				 WHERE ${clauses.join(" AND ")}
-				 ORDER BY json_extract(receipt_json, '$.committedAt') DESC,
-				          receipt_id DESC
-				 LIMIT ?`,
-			)
+			.prepare(sql)
 			.all(...bindings) as DatabaseRow[];
 		return rows.map((row) =>
 			json<InventoryStockReceiptV2>(row.receipt_json),

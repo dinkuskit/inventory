@@ -6,6 +6,11 @@ import type { SkuAdminStorage } from "./inventory-store.ts";
 export const visibleBalance = `NOT EXISTS (SELECT 1 FROM inventory_skus AS s
 	WHERE s.pool_id = inventory_balances.pool_id AND s.inventory_sku_id = inventory_balances.sku_id AND s.sku IS NULL)`;
 
+export const SKU_ADMIN_HISTORY_SQL = `SELECT receipt_json FROM inventory_receipts WHERE json_extract(receipt_json, '$.context.poolId') = ?
+	AND (json_extract(receipt_json, '$.effect.skuId') = ? OR EXISTS (
+		SELECT 1 FROM json_each(receipt_json, '$.effects') e WHERE json_extract(e.value, '$.skuId') = ?))
+	ORDER BY json_extract(receipt_json, '$.committedAt') DESC, rowid DESC`;
+
 type Query = (statement: string, ...bindings: (string | number)[]) => Record<string, unknown>[];
 
 /** Both adapters supply a synchronous query bound to the current pool transaction. */
@@ -44,10 +49,7 @@ export function sqliteSkuAdmin(pool: string, query: Query): SkuAdminStorage {
 			}));
 		},
 		history(skuId) {
-			return query(`SELECT receipt_json FROM inventory_receipts WHERE json_extract(receipt_json, '$.context.poolId') = ?
-				AND (json_extract(receipt_json, '$.effect.skuId') = ? OR EXISTS (
-					SELECT 1 FROM json_each(receipt_json, '$.effects') e WHERE json_extract(e.value, '$.skuId') = ?))
-				ORDER BY json_extract(receipt_json, '$.committedAt') DESC, rowid DESC`, pool, skuId, skuId)
+			return query(SKU_ADMIN_HISTORY_SQL, pool, skuId, skuId)
 				.map(row => JSON.parse(String(row.receipt_json)));
 		},
 		blockers(skuId, locationId, returnsId) {

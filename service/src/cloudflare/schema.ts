@@ -1,4 +1,5 @@
 import { managedSkuTable, widenManagedSkuUnits } from "../storage/managed-sku-schema.ts";
+import { ensureReceiptHistoryIndexes } from "../storage/receipt-history-schema.ts";
 
 export const CLOUDFLARE_INVENTORY_SCHEMA =
 	"dinkuskit.inventory.cloudflare-schema-status/v1" as const;
@@ -563,76 +564,92 @@ function migrateV8ToV9(storage: DurableObjectStorage): void {
 	assertExactSchema(storage);
 }
 
+function ensureSchemaUpToV9(
+	storage: DurableObjectStorage,
+	existingTables: readonly string[],
+): void {
+	if (existingTables.includes("inventory_skus")) {
+		const [table] = storage.sql
+			.exec("SELECT sql FROM sqlite_schema WHERE name = 'inventory_skus'")
+			.toArray();
+		widenManagedSkuUnits(String(table.sql), (statement) =>
+			storage.sql.exec(statement).toArray(),
+		);
+	}
+	if (sameStrings(existingTables, [...CLOUDFLARE_INVENTORY_TABLES])) {
+		const versions = migrationVersions(storage);
+		if (versions.includes(9)) {
+			assertExactSchema(storage);
+			return;
+		}
+		if (versions.includes(8)) {
+			migrateV8ToV9(storage);
+			return;
+		}
+		if (versions.includes(7)) {
+			migrateV7ToV8(storage);
+			migrateV8ToV9(storage);
+			return;
+		}
+		if (versions.includes(6)) {
+			migrateV6ToV7(storage);
+			migrateV7ToV8(storage);
+			migrateV8ToV9(storage);
+			return;
+		}
+		if (versions.at(-1) === 5) {
+			migrateV5ToV6(storage);
+			migrateV6ToV7(storage);
+			migrateV7ToV8(storage);
+			migrateV8ToV9(storage);
+			return;
+		}
+		throw new Error("Cloudflare Inventory schema migration history is invalid.");
+	}
+	if (sameStrings(existingTables, [...CLOUDFLARE_INVENTORY_V4_TABLES])) {
+		migrateV4ToV5(storage);
+		migrateV5ToV6(storage);
+		migrateV6ToV7(storage);
+		migrateV7ToV8(storage);
+		migrateV8ToV9(storage);
+		return;
+	}
+	if (sameStrings(existingTables, CLOUDFLARE_INVENTORY_V3_TABLES)) {
+		migrateV3ToV4(storage);
+		migrateV4ToV5(storage);
+		migrateV5ToV6(storage);
+		migrateV6ToV7(storage);
+		migrateV7ToV8(storage);
+		migrateV8ToV9(storage);
+		return;
+	}
+	if (sameStrings(existingTables, CLOUDFLARE_INVENTORY_V2_TABLES)) {
+		migrateV2ToV3(storage);
+		migrateV3ToV4(storage);
+		migrateV4ToV5(storage);
+		migrateV5ToV6(storage);
+		migrateV6ToV7(storage);
+		migrateV7ToV8(storage);
+		migrateV8ToV9(storage);
+		return;
+	}
+	throw new Error(
+		"Cloudflare Inventory storage uses an older or incompatible schema.",
+	);
+}
+
 export function initializeCloudflareInventorySchema(
 	storage: DurableObjectStorage,
 ): void {
 	storage.transactionSync(() => {
+		const exec = (statement: string) => {
+			storage.sql.exec(statement).toArray();
+		};
 		const existingTables = inventoryTables(storage);
 		if (existingTables.length > 0) {
-			if (existingTables.includes("inventory_skus")) {
-				const [table] = storage.sql.exec("SELECT sql FROM sqlite_schema WHERE name = 'inventory_skus'").toArray();
-				widenManagedSkuUnits(String(table.sql), (statement) => storage.sql.exec(statement).toArray());
-			}
-			if (sameStrings(existingTables, [...CLOUDFLARE_INVENTORY_TABLES])) {
-				const versions = migrationVersions(storage);
-				if (versions.includes(9)) {
-					assertExactSchema(storage);
-					return;
-				}
-				if (versions.includes(8)) {
-					migrateV8ToV9(storage);
-					return;
-				}
-				if (versions.includes(7)) {
-					migrateV7ToV8(storage);
-					migrateV8ToV9(storage);
-					return;
-				}
-				if (versions.includes(6)) {
-					migrateV6ToV7(storage);
-					migrateV7ToV8(storage);
-					migrateV8ToV9(storage);
-					return;
-				}
-				if (versions.at(-1) === 5) {
-					migrateV5ToV6(storage);
-					migrateV6ToV7(storage);
-					migrateV7ToV8(storage);
-					migrateV8ToV9(storage);
-					return;
-				}
-				throw new Error("Cloudflare Inventory schema migration history is invalid.");
-			}
-			if (sameStrings(existingTables, [...CLOUDFLARE_INVENTORY_V4_TABLES])) {
-				migrateV4ToV5(storage);
-				migrateV5ToV6(storage);
-				migrateV6ToV7(storage);
-				migrateV7ToV8(storage);
-				migrateV8ToV9(storage);
-				return;
-			}
-			if (sameStrings(existingTables, CLOUDFLARE_INVENTORY_V3_TABLES)) {
-				migrateV3ToV4(storage);
-				migrateV4ToV5(storage);
-				migrateV5ToV6(storage);
-				migrateV6ToV7(storage);
-				migrateV7ToV8(storage);
-				migrateV8ToV9(storage);
-				return;
-			}
-			if (sameStrings(existingTables, CLOUDFLARE_INVENTORY_V2_TABLES)) {
-				migrateV2ToV3(storage);
-				migrateV3ToV4(storage);
-				migrateV4ToV5(storage);
-				migrateV5ToV6(storage);
-				migrateV6ToV7(storage);
-				migrateV7ToV8(storage);
-				migrateV8ToV9(storage);
-				return;
-			}
-			throw new Error(
-				"Cloudflare Inventory storage uses an older or incompatible schema.",
-			);
+			ensureSchemaUpToV9(storage, existingTables);
+			ensureReceiptHistoryIndexes(exec);
+			return;
 		}
 
 		storage.sql
@@ -729,6 +746,7 @@ export function initializeCloudflareInventorySchema(
 			)
 			.toArray();
 		assertExactSchema(storage);
+		ensureReceiptHistoryIndexes(exec);
 	});
 }
 

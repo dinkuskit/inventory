@@ -11,6 +11,7 @@ import type {
 } from "../domain/location-registry.ts";
 import type { InventoryStockReceiptV2 } from "../domain/inventory-read.ts";
 import { sqliteSkuAdmin, visibleBalance } from "./sqlite-sku-admin.ts";
+import { buildListReceiptsSql } from "./receipt-history-schema.ts";
 import { managedSkuUnit, type ManagedSkuRecord } from "../features/managed-sku/index.ts";
 import type {
 	ReadStockTransferInput,
@@ -1341,65 +1342,9 @@ export class CloudflareSqliteInventoryStore implements InventoryStore {
 		if (query.poolId !== this.#poolId) {
 			throw new Error("A store cannot read across inventory pools.");
 		}
-		const clauses = [
-			"json_extract(receipt_json, '$.context.poolId') = ?",
-			`json_extract(receipt_json, '$.type') IN (
-				'stock.opening_balance',
-				'stock.adjust',
-				'stock.reserve',
-				'stock.release',
-				'stock.pack',
-				'stock.pack_all',
-				'stock.pack_some',
-				'stock.unpack',
-				'stock.deliver',
-				'stock.undo_deliver',
-				'transfer.create',
-				'transfer.update',
-				'transfer.cancel',
-				'transfer.dispatch',
-				'transfer.receive',
-				'transfer.reopen'
-			)`,
-		];
-		const bindings: Array<string | number> = [query.poolId];
-		if (query.locationId !== undefined) {
-			clauses.push(
-				`EXISTS (
-					SELECT 1
-					FROM json_each(inventory_receipts.receipt_json, '$.effects') AS effect
-					WHERE json_extract(effect.value, '$.locationId') = ?
-				)`,
-			);
-			bindings.push(query.locationId);
-		}
-		if (query.before !== undefined) {
-			clauses.push(
-				`(
-					json_extract(receipt_json, '$.committedAt') < ? OR
-					(
-						json_extract(receipt_json, '$.committedAt') = ? AND
-						receipt_id < ?
-					)
-				)`,
-			);
-			bindings.push(
-				query.before.committedAt,
-				query.before.committedAt,
-				query.before.receiptId,
-			);
-		}
-		bindings.push(query.limit);
+		const { sql, bindings } = buildListReceiptsSql(query);
 		return this.#storage.sql
-			.exec<SqlRow>(
-				`SELECT receipt_json
-				 FROM inventory_receipts
-				 WHERE ${clauses.join(" AND ")}
-				 ORDER BY json_extract(receipt_json, '$.committedAt') DESC,
-				          receipt_id DESC
-				 LIMIT ?`,
-				...bindings,
-			)
+			.exec<SqlRow>(sql, ...bindings)
 			.toArray()
 			.map((row) => json<InventoryStockReceiptV2>(row.receipt_json));
 	}
