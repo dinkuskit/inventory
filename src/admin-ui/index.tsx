@@ -2,7 +2,7 @@ import { Badge, Banner, Button, Input, LayerCard, Select, Table, Tabs, Text } fr
 import { useRef, useState, type FocusEvent } from "react";
 import { compareExactDecimal } from "../../service/src/domain/exact-decimal.ts";
 import { countDelta, isLow, unitLabel, type InventoryAdminClient, type InventoryRowDto } from "../../service/src/admin-contract/index.ts";
-import { Drawer } from "./drawer.tsx";
+import { Drawer, DrawerCommitId } from "./drawer.tsx";
 import { ReceivingView } from "./receiving.tsx";
 import { SettingsView } from "./settings.tsx";
 import { TransfersView } from "./transfers.tsx";
@@ -170,9 +170,11 @@ function Grid({ client, scope, features }: InventoryAdminProps) {
 				</Table.Row>)}</Table.Body>
 			</Table></LayerCard>
 			{!visible.length && <Text variant="secondary">No matching SKUs.</Text>}
-			{current && <Drawer key={current.skuId ?? current.sku} row={current} client={client} send={send} notice={notice}
-				busy={!!unknown || pending.includes(current.skuId ?? current.sku)} onClose={() => select()}
-				conflict={conflict?.row.skuId === current.skuId ? conflict : undefined} />}
+			{current && <DrawerCommitId.Provider value={lastCommitted?.command.input.commandId}>
+				<Drawer key={current.skuId ?? current.sku} row={current} client={client} send={send} notice={notice}
+					busy={!!unknown || pending.includes(current.skuId ?? current.sku)} onClose={() => select()}
+					conflict={conflict?.row.skuId === current.skuId ? conflict : undefined} />
+			</DrawerCommitId.Provider>}
 		</>}
 		{activeSection === "receiving" && <>
 			{notice}
