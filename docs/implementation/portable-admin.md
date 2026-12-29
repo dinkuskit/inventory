@@ -32,8 +32,6 @@ Use an opaque non-secret identifier. The tab stores the exact pending command
 in session storage before sending it. A lost or malformed reply blocks further
 writes and offers original-ID replay, including after a reload. An explicit
 version conflict is terminal: review the current count before a new attempt.
-The optional `features` flags reserve purchase-order and multi-location views;
-neither screen is enabled in this slice.
 
 On the server, the ledger service entry (`service/src/index.ts`) exports
 `createAdminHandler(authorize)`, which returns a Web Request handler.
@@ -49,6 +47,44 @@ excluded from checkout. `catalog` supplies unique `{ sku, displayName, category?
 items, including those not yet tracked. The principal must be authorized for
 pool-wide SKU management, not just one location.
 
+## Receive a delivery
+
+In the React app, track the SKUs under **Stock**. In **Settings**, turn on
+**Enable Purchase Orders & Receiving**. This is off by default. The browser
+saves the choice in local storage for this `scope`. A host can lock the
+switch on or off by setting `features.purchaseOrders` to `true` or `false`.
+
+Under **Receiving**, enter one line per SKU. For example, for tea tracked
+in kg, choose **Packs × size** and enter `3` packs of `0.125` kg. Check the
+`0.375 kg` total before selecting **Receive delivery**. The PO reference
+is a receipt note, not a saved purchase order or a duplicate check.
+
+The HTTP client sends one `POST /v1/receive` per line to the primary
+location. **Earlier lines stay committed if a later line fails.** If you
+lose the reply for line two of three, choose **Retry original command**.
+Once it succeeds, review and submit line three separately. Reloading the
+tab preserves the pending command, not the unsent lines. After a reload,
+check each SKU’s **Receipt history** before re-entering missing lines.
+
+## Move stock between locations
+
+If the host supports locations and transfers, add a second active location
+in **Settings** to unlock **Transfers**. The off-sale returns location
+doesn’t count. Setting `features.multiLocationTransfers` to `true` can show
+the tab earlier, but creation still requires two active locations and a
+tracked SKU. Setting it to `false` doesn’t hide the tab at two locations.
+
+1. Choose **+ New transfer**, check the origin and destination, then enter
+   the items and dates. **Create transfer** reduces availability at the
+   origin without changing the on-hand count.
+2. Under **Open**, choose **Dispatch** when the stock leaves. You can
+   **Cancel** instead if it hasn’t shipped.
+3. On arrival, choose **Receive** on the transfer. This receives all lines
+   at the destination. Don’t log them again under **Receiving**. Look under
+   **Completed** for received or canceled transfers.
+
+## SKU requests
+
 | Request | Contents |
 | --- | --- |
 | `GET /v1/state` | Catalog and active managed SKUs with exact decimal strings and opaque versions |
@@ -60,8 +96,9 @@ pool-wide SKU management, not just one location.
 | `POST /v1/display` | `display` settings |
 | `POST /v1/untrack` | Archive the identity and release the visible code |
 
-Every POST except track also requires `commandId`, permanent `skuId` and
-`expectedVersion`. Send JSON; success returns `{ commandId, receiptId }`.
+For each POST in this table except track, also send `commandId`, permanent
+`skuId` and `expectedVersion`. Send JSON; success returns
+`{ commandId, receiptId }`.
 The row version covers fulfillment, returns and display changes. A stale
 version returns HTTP 409 `VERSION_CONFLICT` with `currentRow`. Revert derives
 the opposite delta on the writer and appends `stock.adjust` with a
@@ -76,6 +113,28 @@ reserved quantities anywhere in the pool return 409 `RESERVED_NONZERO`.
 Finish transfers and clear stock at other locations first. Re-registering
 uses a fresh ID and may choose another unit. Existing references never point
 to the new identity.
+
+## Location and transfer requests
+
+The [admin handler](../../service/src/admin-handler.ts) also supports these
+optional routes. Send JSON with a `commandId` on every POST. A successful
+POST returns `commandId` and `receiptId`, plus the fields noted below.
+
+| Request | Contents |
+| --- | --- |
+| `GET /v1/locations` | Active and archived locations, excluding returns |
+| `POST /v1/locations/create` | `name`; also returns `locationId` |
+| `POST /v1/locations/rename` | `locationId`, `name` |
+| `POST /v1/locations/archive`, `POST /v1/locations/restore` | `locationId` |
+| `GET /v1/transfers` | `view=open` (default) or `view=done`, optional `limit` and `cursor`; returns `rows` and `nextCursor` |
+| `POST /v1/transfers/create` | `originLocationId`, `destinationLocationId`, `lines` of `{ skuId, quantity }`, `expectedDispatchDate`, `expectedArrivalDate`, optional `note`; also returns `transferId` and `reference` |
+| `POST /v1/transfers/dispatch`, `POST /v1/transfers/receive`, `POST /v1/transfers/cancel` | `transferId`, `expectedVersion` |
+
+Use decimal strings for quantities and `YYYY-MM-DD` for dates. For each new
+transfer action, use the **transfer’s** current `version` from the list, not
+a SKU row version. For example, read the new version after dispatch before
+receiving. On a transfer version conflict, reload the list; the 409 doesn’t
+include a SKU `currentRow`.
 
 ## Shopper labels
 
