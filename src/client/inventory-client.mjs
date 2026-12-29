@@ -6,13 +6,15 @@ export const TOKEN_ENV = "DINKUS_INVENTORY_TOKEN";
 
 export function resolveConnection(ctx) {
 	const endpointText = ctx.config.resolve("endpoint");
-	if (!endpointText) {
+	if (typeof endpointText !== "string" || !endpointText.trim()) {
 		throw usageError("No Inventory endpoint. Pass --endpoint, set DINKUS_INVENTORY_ENDPOINT, or add it to a profile.", "missing_endpoint");
 	}
 	const siteId = ctx.config.resolve("site");
-	if (!siteId) throw usageError("No site. Pass --site, set DINKUS_INVENTORY_SITE, or add it to a profile.", "missing_site");
+	if (typeof siteId !== "string" || !siteId.trim()) {
+		throw usageError("No site. Pass --site, set DINKUS_INVENTORY_SITE, or add it to a profile.", "missing_site");
+	}
 	const token = ctx.env[TOKEN_ENV];
-	if (!token) {
+	if (typeof token !== "string" || !token) {
 		throw new CliError("missing_credential", `Set ${TOKEN_ENV} to an Inventory access token for this site.`, { exit: EXIT.blocked });
 	}
 	// A project config file comes with the working directory, so it must not

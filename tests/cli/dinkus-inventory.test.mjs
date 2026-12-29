@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { EXIT, runCli } from "../../src/cli/kernel.mjs";
+import { PENDING_SCHEMA_V2, computeEnvelopeDigestV2 } from "../../src/cli/pending-store.mjs";
 import { spec } from "../../src/cli/spec.mjs";
 
 const ROOT = new URL("../../", import.meta.url);
@@ -79,7 +80,32 @@ test("manifest read_only commands perform no service or local state writes", asy
 	const commandId = "cmd_12345678";
 	const directory = join(stateHome, "dinkuskit/inventory/commands");
 	const file = join(directory, `${commandId}.json`);
-	const record = JSON.stringify({ commandId, command: "stock.adjust", state: "pending" });
+	const body = JSON.stringify({
+		confirmation: "confirm_example",
+		command: {
+			schema: "dinkuskit.inventory.command/v1",
+			commandId,
+			type: "stock.adjust",
+			context: { siteId: "site_demo", poolId: "pool_demo", locationId: "location_north" },
+			payload: { skuId: "sku_keychain", delta: { value: "-2", unit: "each" } },
+			reason: { note: "Damaged in storage" },
+			references: [],
+			expectedVersions: [{ skuId: "sku_keychain", locationId: "location_north", version: "8" }],
+		},
+	});
+	const recordObj = {
+		schema: PENDING_SCHEMA_V2,
+		state: "pending",
+		commandId,
+		command: "stock.adjust",
+		endpoint: ENDPOINT,
+		path: "/v1/stock/adjust/confirm",
+		context: { siteId: "site_demo", poolId: "pool_demo", locationId: "location_north" },
+		body,
+		createdAt: "2026-01-01T12:00:00.000Z",
+	};
+	recordObj.digest = computeEnvelopeDigestV2(recordObj);
+	const record = JSON.stringify(recordObj);
 	mkdirSync(directory, { recursive: true });
 	writeFileSync(file, record);
 	const files = () => readdirSync(stateHome, { recursive: true }).sort();
@@ -334,7 +360,7 @@ test("a lost response reports an unknown outcome and resolve replays the exact e
 	assert.equal(oneJsonDocument(shown.stdout).data.state, "pending");
 
 	const recovered = fakeService();
-	const second = await run(["commands", "resolve", document.commandId, "--json"], { service: recovered, env: { XDG_STATE_HOME: stateHome } });
+	const second = await run(["--site", "site_demo", "commands", "resolve", document.commandId, "--json"], { service: recovered, env: { XDG_STATE_HOME: stateHome } });
 	assert.equal(second.code, EXIT.ok);
 	assert.equal(oneJsonDocument(second.stdout).outcome, "committed");
 	assert.equal(recovered.calls.length, 1, "resolve sends only the frozen envelope");
@@ -384,7 +410,7 @@ test("a refused retry keeps the command pending unless the refusal proves nothin
 	for (const [status, error] of [[401, "unauthorized"], [403, "unauthorized_context"], [409, "confirmation_mismatch"], [409, "confirmation_not_found"], [400, "invalid_request"]]) {
 		const stateHome = mkdtempSync(join(tmpdir(), "dinkus-inventory-state-"));
 		const commandId = await pendingAdjustment(stateHome);
-		const retry = await run(["commands", "resolve", commandId, "--json"], {
+		const retry = await run(["--site", "site_demo", "commands", "resolve", commandId, "--json"], {
 			service: fakeService({ "POST /v1/stock/adjust/confirm": () => json(status, { error }) }),
 			env: { XDG_STATE_HOME: stateHome },
 		});
@@ -394,7 +420,7 @@ test("a refused retry keeps the command pending unless the refusal proves nothin
 		assert.equal(document.error.code, error);
 		assert.equal(await localState(stateHome, commandId), "pending", `${error} must not close the record`);
 
-		const recovered = await run(["commands", "resolve", commandId, "--json"], { service: fakeService(), env: { XDG_STATE_HOME: stateHome } });
+		const recovered = await run(["--site", "site_demo", "commands", "resolve", commandId, "--json"], { service: fakeService(), env: { XDG_STATE_HOME: stateHome } });
 		assert.equal(recovered.code, EXIT.ok, error);
 		assert.equal(oneJsonDocument(recovered.stdout).outcome, "committed");
 	}
@@ -402,13 +428,14 @@ test("a refused retry keeps the command pending unless the refusal proves nothin
 	for (const error of ["confirmation_expired", "confirmation_already_used"]) {
 		const stateHome = mkdtempSync(join(tmpdir(), "dinkus-inventory-state-"));
 		const commandId = await pendingAdjustment(stateHome);
-		const retry = await run(["commands", "resolve", commandId, "--json"], {
+		const retry = await run(["--site", "site_demo", "commands", "resolve", commandId, "--json"], {
 			service: fakeService({ "POST /v1/stock/adjust/confirm": () => json(409, { error }) }),
 			env: { XDG_STATE_HOME: stateHome },
 		});
 		assert.equal(retry.code, EXIT.blocked, error);
-		assert.equal(oneJsonDocument(retry.stdout).outcome, "blocked");
-		assert.equal(await localState(stateHome, commandId), "closed", `${error} settles the command`);
+		assert.equal(oneJsonDocument(retry.stdout).outcome, "unknown");
+		assert.equal(oneJsonDocument(retry.stdout).error.code, error);
+		assert.equal(await localState(stateHome, commandId), "pending", `${error} must not falsely close a contested record`);
 	}
 });
 
@@ -416,7 +443,7 @@ test("resolve explains when Inventory is not ready without settling the pending 
 	const stateHome = mkdtempSync(join(tmpdir(), "dinkus-inventory-state-"));
 	const commandId = await pendingAdjustment(stateHome);
 	const notReady = fakeService({ "POST /v1/stock/adjust/confirm": () => json(409, { error: "inventory_not_ready", connection: { status: "not_connected" }, message: "untrusted remote text" }) });
-	const retry = await run(["commands", "resolve", commandId, "--json"], { service: notReady, env: { XDG_STATE_HOME: stateHome } });
+	const retry = await run(["--site", "site_demo", "commands", "resolve", commandId, "--json"], { service: notReady, env: { XDG_STATE_HOME: stateHome } });
 	assert.equal(retry.code, EXIT.unavailable);
 	const document = oneJsonDocument(retry.stdout);
 	assert.equal(document.outcome, "unknown");
@@ -427,7 +454,7 @@ test("resolve explains when Inventory is not ready without settling the pending 
 	assert.doesNotMatch(retry.stderr, /untrusted remote text/);
 	assert.equal(await localState(stateHome, commandId), "pending");
 
-	const recovered = await run(["commands", "resolve", commandId, "--json"], { env: { XDG_STATE_HOME: stateHome } });
+	const recovered = await run(["--site", "site_demo", "commands", "resolve", commandId, "--json"], { env: { XDG_STATE_HOME: stateHome } });
 	assert.equal(recovered.code, EXIT.ok);
 	assert.equal(oneJsonDocument(recovered.stdout).commandId, commandId);
 	assert.equal(recovered.calls[0].body, retry.calls[0].body);

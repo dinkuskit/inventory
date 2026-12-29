@@ -305,7 +305,10 @@ export function createHttp({ baseUrl, headers = {}, timeoutMs, fetchImpl, signal
 		for (const [key, value] of Object.entries(query ?? {})) {
 			if (value !== undefined) url.searchParams.set(key, String(value));
 		}
-		const init = { method, headers: { accept: "application/json", ...headers, ...extra } };
+		// Use redirect: "manual" (supported in both Node.js and Cloudflare Workers,
+		// unlike redirect: "error") so redirects are never followed, then fail
+		// closed on any 3xx or opaqueredirect response below.
+		const init = { method, headers: { accept: "application/json", ...headers, ...extra }, redirect: "manual" };
 		if (body !== undefined) {
 			init.headers["content-type"] = "application/json";
 			// A string body is sent byte-for-byte (frozen command envelopes).
@@ -324,7 +327,13 @@ export function createHttp({ baseUrl, headers = {}, timeoutMs, fetchImpl, signal
 			if (error?.name === "AbortError") {
 				throw new CliError("interrupted", "Request interrupted.", { exit: EXIT.unavailable });
 			}
+			if (/redirect/i.test(String(error?.message ?? "")) || /redirect/i.test(String(error?.cause?.message ?? ""))) {
+				throw new CliError("redirect_blocked", `Refused HTTP redirect from ${url.origin}.`, { exit: EXIT.unavailable });
+			}
 			throw new CliError("service_unreachable", `Could not reach ${url.origin}.`, { exit: EXIT.unavailable });
+		}
+		if (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) {
+			throw new CliError("redirect_blocked", `Refused HTTP redirect from ${url.origin}.`, { exit: EXIT.unavailable });
 		}
 		const text = await response.text();
 		let json;

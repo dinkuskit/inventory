@@ -2,10 +2,21 @@
 // Inventory API through the shared client and shapes the result for the kernel.
 import { randomBytes } from "node:crypto";
 import { CliError, EXIT, createHttp, usageError } from "./kernel.mjs";
-import { closeRecord, digest, loadRecord, saveRecord } from "./pending-store.mjs";
-import { TOKEN_ENV, createInventoryClient, readyContext } from "../client/inventory-client.mjs";
+import {
+	CANONICAL_CONFIRM_PATHS,
+	COMMAND_SCHEMA,
+	PENDING_SCHEMA_V2,
+	assertCommandId,
+	assertConnectionMatchesRecord,
+	beginReplayAttempt,
+	computeEnvelopeDigestV2,
+	createPendingRecord,
+	loadRecord,
+	reloadTerminalIfClosed,
+	settleRecord,
+} from "./pending-store.mjs";
+import { TOKEN_ENV, createInventoryClient, readyContext, resolveConnection } from "../client/inventory-client.mjs";
 
-const COMMAND_SCHEMA = "dinkuskit.inventory.command/v1";
 const CONFIRMATION_GATE = new Set([
 	"confirmation_expired",
 	"confirmation_mismatch",
@@ -13,8 +24,9 @@ const CONFIRMATION_GATE = new Set([
 	"confirmation_not_found",
 	"unauthorized_context",
 ]);
-// Gate refusals that settle a replay as well as a first send (see terminalResult).
-const REPLAY_SETTLING_GATE = new Set(["confirmation_expired", "confirmation_already_used"]);
+// Refusals that never prove a command-level terminal outcome on their own
+// (whether on an initial send or a replay) must keep contested records pending.
+const AMBIGUOUS_GATE_REFUSALS = new Set(["confirmation_expired", "confirmation_already_used"]);
 
 // ---------------------------------------------------------------------------
 // Formatting helpers
@@ -316,53 +328,138 @@ function previewHuman(context, preview) {
 	return lines.join("\n");
 }
 
+function recordSummary(record) {
+	return { commandId: record.commandId, command: record.command, state: record.state, createdAt: record.createdAt, digest: record.digest, terminal: record.terminal ?? null };
+}
+
+// Single shared terminal-result decoder for live settlements and offline
+// closed-record resolution. Preserves outcome, service code, receipt, and exit.
+export function decodeTerminalResult(record, { fromResolve = false } = {}) {
+	const context = record.context;
+	const terminal = record.terminal;
+	const summaryData = fromResolve ? { data: recordSummary(record) } : {};
+	if (terminal.outcome === "committed") {
+		const receipt = terminal.receipt ?? { receiptId: terminal.receiptId };
+		return {
+			outcome: "committed",
+			context,
+			commandId: record.commandId,
+			receipt,
+			...summaryData,
+			human: `committed ${record.command} ${record.commandId}\nreceipt: ${terminal.receiptId}`,
+			exit: EXIT.ok,
+		};
+	}
+	if (terminal.outcome === "rejected") {
+		return {
+			outcome: "rejected",
+			context,
+			commandId: record.commandId,
+			rejection: { code: terminal.code, ...(terminal.message !== undefined ? { message: terminal.message } : {}) },
+			...summaryData,
+			human: `rejected ${record.command}: ${terminal.code}${terminal.message ? ` (${terminal.message})` : ""}`,
+			exit: EXIT.failure,
+		};
+	}
+	if (terminal.outcome === "blocked") {
+		throw new CliError(
+			terminal.code,
+			`Confirmation gate blocked ${record.command} (${terminal.code}); nothing was committed. Preview again.`,
+			{
+				exit: EXIT.blocked,
+				outcome: "blocked",
+				details: { context, document: { commandId: record.commandId, ...summaryData } },
+			},
+		);
+	}
+	if (terminal.outcome === "refused") {
+		throw new CliError(
+			terminal.code,
+			`The service refused ${record.command} (${terminal.code}); nothing was committed.`,
+			{
+				exit: terminal.exit === EXIT.failure ? EXIT.failure : EXIT.blocked,
+				outcome: "refused",
+				details: { context, document: { commandId: record.commandId, ...summaryData } },
+			},
+		);
+	}
+	throw new CliError("envelope_corrupt", `Pending record ${record.commandId} has an unknown terminal outcome.`, { exit: EXIT.contract });
+}
+
 // Interpret the confirm response. A record closes only on an answer that
 // settles this command: a canonical result naming record.commandId with the
 // status the service uses for it (200 committed, 409 rejected), or a refusal
-// that proves nothing was committed under that ID. Anything else after a send
-// leaves the outcome unknown and the envelope pending.
-//
-// A first send is the first time the service sees this command ID, so any
-// refusal means nothing was committed. A replay (`commands resolve`) follows a
-// send whose outcome is unknown: a refusal of the retry, such as a 401/403 from
-// another token or a confirmation_mismatch from another account, says nothing
-// about the original send. Only confirmation_expired and
-// confirmation_already_used prove the confirmation never committed this
-// command, because the service returns the stored result for a confirmation
-// already bound to this command ID before it checks either.
+// that demonstrably occurred before any replay or command execution on a fresh
+// v2 initial send. Confirmation expiry/already-used, 401/403 on replay or
+// contested sends, and ambiguous errors never close a contested record.
 async function terminalResult(ctx, kind, record, response, replay) {
 	const { json } = response;
 	const context = record.context;
 	if (json?.outcome === "committed" || json?.outcome === "rejected") {
 		const committed = json.outcome === "committed";
-		if (json.commandId !== record.commandId || response.status !== (committed ? 200 : 409) || (committed && typeof json.receipt?.receiptId !== "string")) {
+		const validReceipt = !committed || (typeof json.receipt?.receiptId === "string" && json.receipt.receiptId.length > 0);
+		const validRejection = committed || (typeof json.code === "string" && json.code.length > 0);
+		if (json.commandId !== record.commandId || response.status !== (committed ? 200 : 409) || !validReceipt || !validRejection) {
+			const existingCommitted = await reloadTerminalIfClosed(ctx.env, record.commandId, { timeoutMs: ctx.lockTimeoutMs });
+			if (existingCommitted) return decodeTerminalResult(existingCommitted, { fromResolve: replay });
 			return unknownResult(record, "unmatched_result", EXIT.contract);
 		}
-		if (committed) {
-			await closeRecord(ctx.env, record, { outcome: "committed", receiptId: json.receipt.receiptId });
-			return { outcome: "committed", context, commandId: record.commandId, receipt: json.receipt, human: `committed ${kind} ${record.commandId}\nreceipt: ${json.receipt.receiptId}` };
+		const resolution = committed
+			? { kind: "committed", receipt: json.receipt }
+			: { kind: "rejected", code: json.code, message: json.message };
+		const settlement = await settleRecord(ctx.env, record, resolution, { timeoutMs: ctx.lockTimeoutMs });
+		if (settlement.status === "contradiction") {
+			throw new CliError(
+				"contradictory_terminal_result",
+				`${record.commandId} is already closed as ${settlement.record.terminal.outcome}, contradicting the late ${json.outcome} response. Existing local history was preserved; run receipts list to reconcile before taking another action.`,
+				{
+					exit: EXIT.contract,
+					outcome: "error",
+					details: { context, document: { commandId: record.commandId, existingTerminal: settlement.record.terminal } },
+				},
+			);
 		}
-		await closeRecord(ctx.env, record, { outcome: "rejected", code: json.code });
-		return { outcome: "rejected", context, commandId: record.commandId, rejection: { code: json.code, message: json.message }, human: `rejected ${kind}: ${json.code}${json.message ? ` (${json.message})` : ""}`, exit: EXIT.failure };
+		return decodeTerminalResult(settlement.record, { fromResolve: replay });
 	}
+
 	const refusal = json && typeof json.error === "string" ? json.error : undefined;
 	const gate = refusal !== undefined && (response.status === 409 || response.status === 403) && CONFIRMATION_GATE.has(refusal);
 	const refused = refusal !== undefined && [400, 401, 403].includes(response.status);
-	if (replay && (gate || refused) && !(response.status === 409 && REPLAY_SETTLING_GATE.has(refusal))) {
-		throw new CliError(refusal, `The service refused this retry of ${kind} (${refusal}). The original outcome is still unknown, so ${record.commandId} stays pending. Fix the credential or context, then run: dinkus-inventory commands resolve ${record.commandId}`, {
-			exit: response.status === 400 ? EXIT.failure : EXIT.blocked,
-			outcome: "unknown",
-			details: { context, document: { commandId: record.commandId } },
-		});
+	if (gate || refused) {
+		const exit = response.status === 400 ? EXIT.failure : EXIT.blocked;
+		const definitiveInitialEligible = !AMBIGUOUS_GATE_REFUSALS.has(refusal);
+		const settlement = await settleRecord(
+			ctx.env,
+			record,
+			{
+				kind: "refusal",
+				code: refusal,
+				outcome: gate ? "blocked" : "refused",
+				exit,
+				definitiveInitialEligible,
+				replay,
+			},
+			{ timeoutMs: ctx.lockTimeoutMs },
+		);
+		if (settlement.status === "already_committed" || settlement.status === "already_closed") {
+			return decodeTerminalResult(settlement.record, { fromResolve: replay });
+		}
+		if (settlement.status === "settled") {
+			return decodeTerminalResult(settlement.record, { fromResolve: false });
+		}
+		throw new CliError(
+			refusal,
+			`The service refused ${replay ? "this retry of " : ""}${kind} (${refusal}). The command outcome is unresolved, so ${record.commandId} stays pending. Re-run: dinkus-inventory commands resolve ${record.commandId} or inspect receipts list.`,
+			{
+				exit,
+				outcome: "unknown",
+				details: { context, document: { commandId: record.commandId, unknown: { reason: refusal, next: `dinkus-inventory commands resolve ${record.commandId}` } } },
+			},
+		);
 	}
-	if (gate) {
-		await closeRecord(ctx.env, record, { outcome: "blocked", code: refusal });
-		throw new CliError(refusal, `Confirmation gate blocked ${kind} (${refusal}); nothing was committed. Preview again.`, { exit: EXIT.blocked, outcome: "blocked", details: { context, document: { commandId: record.commandId } } });
-	}
-	if (refused) {
-		await closeRecord(ctx.env, record, { outcome: "refused", code: refusal });
-		throw new CliError(refusal, `The service refused ${kind} (${refusal}); nothing was committed.`, { exit: response.status === 400 ? EXIT.failure : EXIT.blocked, details: { context, document: { commandId: record.commandId } } });
-	}
+
+	const existingCommitted = await reloadTerminalIfClosed(ctx.env, record.commandId, { timeoutMs: ctx.lockTimeoutMs });
+	if (existingCommitted) return decodeTerminalResult(existingCommitted, { fromResolve: replay });
 	const pending = unknownResult(record, response.json === undefined ? "malformed_response" : `http_${response.status}`, response.json === undefined ? EXIT.contract : EXIT.unavailable);
 	if (replay && response.status === 409 && refusal === "inventory_not_ready") {
 		pending.notes.unshift("Inventory is not ready for the account and site used for this retry. Check that you are using the original account's access token and that the site is connected to Inventory.");
@@ -377,15 +474,20 @@ function unknownResult(record, reason, exit = EXIT.unavailable) {
 		commandId: record.commandId,
 		unknown: { reason, next: `dinkus-inventory commands resolve ${record.commandId}` },
 		human: `outcome=unknown commandId=${record.commandId}`,
-		notes: [`The outcome is unknown. The frozen command is kept locally; run: dinkus-inventory commands resolve ${record.commandId}`],
+		notes: [`The outcome is unknown. The frozen command is kept locally; run: dinkus-inventory commands resolve ${record.commandId} (or reconcile with receipts list before submitting a new command).`],
 		exit,
 	};
 }
 
-async function send(ctx, kind, record, { replay = false } = {}) {
+async function send(ctx, kind, record, connection, { replay = false } = {}) {
+	assertConnectionMatchesRecord(record, connection);
+	const confirmPath = CANONICAL_CONFIRM_PATHS[record.command];
+	if (!confirmPath || record.path !== confirmPath) {
+		throw new CliError("envelope_corrupt", `Pending record ${record.commandId} has an invalid confirm route for "${record.command}".`, { exit: EXIT.contract });
+	}
 	const request = createHttp({
-		baseUrl: record.endpoint,
-		headers: { authorization: `Bearer ${ctx.env[TOKEN_ENV]}`, "x-inventory-site": record.context.siteId },
+		baseUrl: connection.endpoint,
+		headers: { authorization: `Bearer ${connection.token}`, "x-inventory-site": connection.siteId },
 		timeoutMs: ctx.timeoutMs,
 		fetchImpl: ctx.fetchImpl,
 		signal: ctx.signal,
@@ -393,9 +495,13 @@ async function send(ctx, kind, record, { replay = false } = {}) {
 	ctx.lifecycle.sending = true;
 	let response;
 	try {
-		response = await request("POST", record.path, { body: record.body });
+		response = await request("POST", confirmPath, { body: record.body });
 	} catch (error) {
-		if (error instanceof CliError && error.exit === EXIT.unavailable) return unknownResult(record, error.code);
+		if (error instanceof CliError && error.exit === EXIT.unavailable) {
+			const existingCommitted = await reloadTerminalIfClosed(ctx.env, record.commandId, { timeoutMs: ctx.lockTimeoutMs });
+			if (existingCommitted) return decodeTerminalResult(existingCommitted, { fromResolve: replay });
+			return unknownResult(record, error.code);
+		}
 		throw error;
 	} finally {
 		ctx.lifecycle.sending = false;
@@ -438,19 +544,19 @@ async function mutate(ctx, kind) {
 	const commandId = newCommandId();
 	const body = JSON.stringify({ confirmation, command: kind.command({ commandId, context, input, version }) });
 	const record = {
-		schema: "dinkuskit.inventory.cli-pending/v1",
+		schema: PENDING_SCHEMA_V2,
 		state: "pending",
 		commandId,
 		command: kind.name,
 		endpoint: client.connection.endpoint,
-		path: kind.confirmPath,
+		path: CANONICAL_CONFIRM_PATHS[kind.name],
 		context,
 		body,
-		digest: digest(body),
 		createdAt: new Date().toISOString(),
 	};
-	await saveRecord(ctx.env, record);
-	return send(ctx, kind.name, record);
+	record.digest = computeEnvelopeDigestV2(record);
+	await createPendingRecord(ctx.env, record, { timeoutMs: ctx.lockTimeoutMs });
+	return send(ctx, kind.name, record, client.connection, { replay: false });
 }
 
 export const setInitialStock = (ctx) => mutate(ctx, OPENING);
@@ -459,30 +565,35 @@ export const adjustStock = (ctx) => mutate(ctx, ADJUST);
 // ---------------------------------------------------------------------------
 // Unknown-outcome recovery
 
-function recordSummary(record) {
-	return { commandId: record.commandId, command: record.command, state: record.state, createdAt: record.createdAt, digest: record.digest, terminal: record.terminal ?? null };
-}
-
 export async function commandsShow(ctx) {
-	const record = await loadRecord(ctx.env, ctx.args["command-id"]);
+	const commandId = ctx.args["command-id"];
+	assertCommandId(commandId);
+	const record = await loadRecord(ctx.env, commandId);
 	if (!record) {
-		throw new CliError("command_not_found", `No local record of ${ctx.args["command-id"]}. Service-side command lookup is not available yet.`);
+		throw new CliError("command_not_found", `No local record of ${commandId}. Service-side command lookup is not available yet.`);
 	}
 	const summary = recordSummary(record);
 	return { context: record.context, commandId: record.commandId, data: summary, human: Object.entries(summary).map(([key, value]) => `${key}: ${typeof value === "object" && value ? JSON.stringify(value) : value}`).join("\n") };
 }
 
 export async function commandsResolve(ctx) {
-	const record = await loadRecord(ctx.env, ctx.args["command-id"]);
+	const commandId = ctx.args["command-id"];
+	assertCommandId(commandId);
+	const record = await loadRecord(ctx.env, commandId);
 	if (!record) {
-		throw new CliError("envelope_missing", `No frozen envelope for ${ctx.args["command-id"]} on this machine; replay is blocked and no new command is created.`);
+		throw new CliError("envelope_missing", `No frozen envelope for ${commandId} on this machine; replay is blocked and no new command is created.`);
 	}
 	if (record.state === "closed") {
-		return { outcome: record.terminal?.outcome === "committed" ? "committed" : "ok", context: record.context, commandId: record.commandId, data: recordSummary(record), human: `${record.commandId} is already closed (${record.terminal?.outcome})` };
+		return decodeTerminalResult(record, { fromResolve: true });
 	}
-	if (digest(record.body) !== record.digest) {
-		throw new CliError("envelope_corrupt", `The frozen envelope for ${record.commandId} does not match its digest; refusing to replay.`, { exit: EXIT.contract });
+	const connection = resolveConnection(ctx);
+	assertConnectionMatchesRecord(record, connection);
+	const attempt = await beginReplayAttempt(ctx.env, commandId, connection, { timeoutMs: ctx.lockTimeoutMs });
+	if (attempt.action === "missing") {
+		throw new CliError("envelope_missing", `No frozen envelope for ${commandId} on this machine; replay is blocked and no new command is created.`);
 	}
-	if (!ctx.env[TOKEN_ENV]) throw new CliError("missing_credential", `Set ${TOKEN_ENV} to an Inventory access token for this site.`, { exit: EXIT.blocked });
-	return send(ctx, record.command, record, { replay: true });
+	if (attempt.action === "already_closed") {
+		return decodeTerminalResult(attempt.record, { fromResolve: true });
+	}
+	return send(ctx, attempt.record.command, attempt.record, connection, { replay: true });
 }

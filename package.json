@@ -117,6 +117,7 @@
     "@types/react": "19.3.3",
     "emdash": "1.8.0",
     "esbuild": "0.28.2",
+    "fast-check": "5.0.1",
     "jose": "6.2.12",
     "jsdom": "31.3.0",
     "jsonc-parser": "3.3.1",

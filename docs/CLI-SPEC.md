@@ -290,10 +290,14 @@ A preview uses `outcome: "preview"`, includes proposed effects, versions,
 expiry, and `confirmation`, and has no command ID or receipt. Read commands use
 `outcome: "ok"` and `data`.
 
-In the current scaffold, `commands show` and `commands resolve` on an already
-closed local record return the local summary under `data`, not a fresh mutation
-result. For a saved commit, the summary has the receipt ID at
-`.data.terminal.receiptId`, not `.receipt.receiptId`.
+In the current implementation, `commands show` returns the local summary under
+`data`, while `commands resolve` uses one shared terminal-result decoder for both
+live settlements and offline closed-record resolution. On an already-closed
+record, `commands resolve` verifies the record locally with zero credentials or
+network requests and preserves the exact `outcome`, `receipt` (at `.receipt` as
+well as `.data.terminal.receiptId`), `rejection`, stored error code, and exit
+status (`0` for `committed`, `1` for `rejected` or HTTP `400` `refused`, `4` for
+`blocked` or gate/auth `refused`).
 
 `--plain` emits one record per line. Fields are ordered and documented per
 command as tab-separated `key=value` pairs; tabs, newlines, and backslashes in
@@ -344,10 +348,14 @@ The token is sent only to an endpoint from `--endpoint`,
 Project config comes with the working directory (a cloned repository, for
 example), so when it supplies the endpoint, directly or through a profile, the
 command exits `4` with `untrusted_endpoint` before sending anything. Project
-config may still supply the site and read context. `commands resolve` replays
-to the endpoint saved in the local pending record, which passed this check when
-the command was first sent. GrillTrack decision
-`inventory-cli-token-endpoint-001` added this rule to the locked v1 contract.
+config may still supply the site and read context. Pending `commands resolve`
+also requires runtime connection authorization (`resolveConnection`): it rejects
+`project` endpoint sources, requires `DINKUS_INVENTORY_TOKEN` and
+`--site`/profile site context, verifies exact equality with the pending
+record's `endpoint` and `context.siteId`, derives the route statically from
+`record.command`, and enforces `redirect: "manual"` with fail-closed `3xx` rejection on every HTTP request.
+GrillTrack decision `inventory-cli-token-endpoint-001` added the project-config
+rule to the locked v1 contract.
 
 V1 service authentication uses a bearer credential supplied through the fixed
 `DINKUS_INVENTORY_TOKEN` environment variable by the caller's secret manager or
@@ -475,10 +483,12 @@ record. If `.data.state` is `pending`, `resolve` can replay the original frozen
 envelope under the same command ID. If the service returns a commit, that call
 exits `0` and returns the full receipt at `.receipt`.
 
-If the local record is already closed, `resolve` exits `0` without sending a
-request, even without an access token. Check `.data.terminal.outcome` for the
-saved result. For a saved commit, the reply looks like this (context and other
-summary fields omitted):
+If the local record is already closed, `resolve` decodes and returns the saved
+terminal result offline without sending a request, even without an access token
+or connection config (`0` for `committed`, `1` for `rejected` or HTTP `400`
+`refused`, `4` for `blocked` or gate/auth `refused`). For a saved commit, both
+`.receipt` and
+`.data.terminal.receiptId` carry the receipt identity:
 
 ```json
 {
@@ -486,6 +496,9 @@ summary fields omitted):
   "command": "commands.resolve",
   "outcome": "committed",
   "commandId": "cmd_01JEXAMPLE0000000000000000",
+  "receipt": {
+    "receiptId": "rcpt_01JEXAMPLE000000000000000"
+  },
   "data": {
     "command": "stock.adjust",
     "state": "closed",
@@ -552,19 +565,47 @@ Scaffold decisions that the locked contract leaves open:
   mismatch or `stale_version`), never retried as new.
 - Requests send `Authorization: Bearer $DINKUS_INVENTORY_TOKEN` and
   `x-inventory-site: <site>`, which the service matches against the token.
-- After a send, a network failure, timeout, 5xx or malformed body is reported as
-  `outcome: "unknown"` (exit `3`, or `5` for a malformed body) and the frozen
-  envelope stays pending. So does a committed or rejected result that does not
-  name the frozen command ID, or arrives with a status other than `200`
-  (committed) or `409` (rejected); it exits `5` with reason `unmatched_result`.
-- On the first send, a matching result, a confirmation-gate refusal or a
-  400/401/403 closes the local record; the service had never seen the command
-  ID, so a refusal means nothing was committed.
-- On `commands resolve`, the original send's outcome is unknown, so a refusal
-  of the retry (401, 403, 400, `confirmation_mismatch`,
-  `confirmation_not_found`) keeps the record pending with `outcome: "unknown"`.
-  Only a matching result, `confirmation_expired` or
-  `confirmation_already_used` closes it: the service returns the stored result
-  for a confirmation already bound to this command ID before checking either.
+  Every request sets `redirect: "manual"` inside `createHttp` (portable across
+  Node.js and Cloudflare Workers) and rejects any `3xx` or `opaqueredirect`
+  response without ever following redirects.
+- **Pending envelope v2 & checksum boundary:** New pending records use
+  `dinkuskit.inventory.cli-pending/v2` with a SHA-256 `digest` over the ordered
+  tuple `[schema, commandId, command, endpoint, path, siteId, poolId, locationId, body]`.
+  The `v2` digest detects corruption and accidental edits; it is not an
+  authentication boundary. Credential protection is enforced by runtime
+  `resolveConnection`, exact `endpoint`/`siteId` equality, static confirm path
+  mapping (`stock.set-initial` -> `/v1/stock/opening/confirm`, `stock.adjust` ->
+  `/v1/stock/adjust/confirm`), and `redirect: "manual"` with fail-closed `3xx` rejection.
+- **Legacy `v1` continuity & shared-directory upgrades:** Existing
+  `dinkuskit.inventory.cli-pending/v1` records remain readable after verifying
+  their `body` SHA-256 digest and all structural, identity, routing, and
+  connection checks, without mutating `v1` schema on replay. Upgrade CLI
+  binaries together on hosts sharing `$XDG_STATE_HOME/dinkuskit/inventory/commands/`;
+  older `v1` writers are treated by `v2` as potentially previously attempted
+  (never eligible for uncontested noncommitted initial-attempt closure).
+- **Cross-process locking & settlement:** Local read-check-write transitions are
+  serialized per command with a crash-released OS advisory lock (`node:sqlite`
+  `BEGIN EXCLUSIVE` on `<commandId>.lock`, backed by POSIX `fcntl` / Win32
+  `LockFileEx`) with HTTP I/O strictly outside the lock and `0o600` `fsync`ed
+  atomic renames. `replayStarted` is monotonic, and `committed` is absorbing.
+  If a pending record mismatches the active profile, restore the trusted
+  profile (`--profile`, `--endpoint`, `--site`, `DINKUS_INVENTORY_ENDPOINT`, or
+  user config) rather than editing the record or creating a replacement
+  mutation; on ambiguous outcomes, retry `commands resolve` and reconcile with
+  `receipts list`.
+- **Verified confirm status/code classification (`POST /v1/stock/opening/confirm`, `POST /v1/stock/adjust/confirm`):**
+
+| HTTP status & payload | Service meaning | Initial uncontested `v2` send | Replay / contested / `v1` |
+| --- | --- | --- | --- |
+| `200` `{ outcome: "committed", commandId, receipt }` | Transaction + receipt committed | Close `committed`, exit `0` | Close `committed` (absorbing), exit `0`; `5` if contradicting prior noncommitted closure |
+| `409` `{ outcome: "rejected", commandId, code }` | Authoritative business rejection | Close `rejected`, exit `1` | Close `rejected` unless already `committed`, exit `1` (or `0` if `committed`) |
+| `409` `{ error: "confirmation_expired" \| "confirmation_already_used" }` | Confirmation expired or already bound (possibly to another command or overlapping attempt) | Keep `pending` (`outcome: "unknown"`), exit `4` | Return stored terminal if closed; else keep `pending` (`outcome: "unknown"`), exit `4` |
+| `409` `{ error: "inventory_not_ready" }` | Site/account readiness check failed before command execution | Keep `pending` (`outcome: "unknown"`), exit `3` | Return stored terminal if closed; else keep `pending` (`outcome: "unknown"`), exit `3` |
+| `409` `{ error: "confirmation_mismatch" \| "confirmation_not_found" }` | Confirmation missing/mismatched before binding | Close `blocked`, exit `4` | Keep `pending` (`outcome: "unknown"`), exit `4` |
+| `403` `{ error: "unauthorized_context" }` | Token site/pool mismatch before pool execution | Close `blocked`, exit `4` | Keep `pending` (`outcome: "unknown"`), exit `4` |
+| `401` `{ error: "unauthorized" }` | Bearer token rejected before pool execution | Close `refused`, exit `4` | Keep `pending` (`outcome: "unknown"`), exit `4` |
+| `400` `{ error: "invalid_request" \| "confirmation_not_found" }` | Request/schema validation error before pool execution | Close `refused`, exit `1` | Keep `pending` (`outcome: "unknown"`), exit `1` |
+| `3xx` redirect / timeout / `5xx` / malformed / unmatched `commandId` | Ambiguous transport or contract failure | Keep `pending` (`outcome: "unknown"`), exit `3` or `5` | Return stored terminal if closed; else keep `pending`, exit `3` or `5` |
+
 - `commands show` reads only the local record. A service-side command lookup is
   not exposed by the hosted API yet.
