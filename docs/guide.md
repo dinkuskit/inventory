@@ -228,6 +228,8 @@ more stock. `stock.deliver` names one or more packed tickets Commerce already
 has. All become Delivered, or none if any is not fully packed. Stock counts do not change. Use `stock.undo_deliver` to reverse a delivery
 status. Inventory does not store the order number. These operations in the
 ledger do not enable reservations in Commerce's Registry checkout.
+See [checkout compatibility](checkout-compatibility.md) for the missing
+connections and the local tests that cover the last unit in stock.
 
 ### Storage and migrations
 
