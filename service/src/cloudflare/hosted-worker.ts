@@ -183,6 +183,10 @@ export function createHostedInventoryHandler(
 			"/v1/stock/pack",
 			"/v1/transfers",
 			"/v1/stock/transfers",
+			"/v1/checkout/holds/capabilities",
+			"/v1/checkout/holds/pin",
+			"/v1/checkout/holds/release",
+			"/v1/checkout/holds/consume",
 		];
 		if (!allowedPaths.includes(path)) return new Response("Not Found", { status: 404 });
 		const respond = (body: unknown, status = 200) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
@@ -475,6 +479,37 @@ export function createHostedInventoryHandler(
 					return respond({ error: "invalid_command", message: err instanceof Error ? err.message : "Invalid transfer command" }, 400);
 				}
 				return respond(transferResult, transferResult.outcome === "rejected" ? 409 : 200);
+			}
+
+			if (
+				path === "/v1/checkout/holds/capabilities" ||
+				path === "/v1/checkout/holds/pin" ||
+				path === "/v1/checkout/holds/release" ||
+				path === "/v1/checkout/holds/consume"
+			) {
+				if (request.method !== "POST") return respond({ error: "method_not_allowed" }, 405);
+				const statusResult = await account.status(principal.siteId);
+				if (statusResult.status !== "ready") return respond({ error: "inventory_not_ready", connection: statusResult }, 409);
+				const bodyRead = await readBoundedJson(request, 8192);
+				if ("error" in bodyRead) return respond({ error: bodyRead.error }, bodyRead.error === "request_too_large" ? 413 : 400);
+				let rawBody: unknown;
+				try { rawBody = JSON.parse(bodyRead.text); } catch { return respond({ error: "invalid_request" }, 400); }
+				const pool = env.INVENTORY_POOLS.getByName(statusResult.operation.poolId);
+				const execution = {
+					siteId: principal.siteId,
+					principal: { kind: "human" as const, id: principal.accountId, displayName: "Site Administrator", surface: "emdash" },
+				};
+				const holdResult = path.endsWith("/capabilities")
+					? await pool.checkoutHoldCapabilities(rawBody)
+					: path.endsWith("/pin")
+						? await pool.pinCheckoutHold(statusResult.operation.poolId, rawBody, execution)
+						: path.endsWith("/release")
+							? await pool.releaseCheckoutHold(statusResult.operation.poolId, rawBody, execution)
+							: await pool.consumeCheckoutHold(statusResult.operation.poolId, rawBody, execution);
+				if (!holdResult.ok) {
+					return respond(holdResult, holdResult.code === "INVALID_HOLD_REQUEST" ? 400 : 409);
+				}
+				return respond(holdResult, 200);
 			}
 
 			if (request.method !== "GET") return respond({ error: "method_not_allowed" }, 405);

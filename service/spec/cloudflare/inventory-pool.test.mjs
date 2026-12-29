@@ -75,9 +75,11 @@ describe("Inventory Cloudflare storage boundary", () => {
 
 		expect(await alpha.schemaStatus()).toEqual({
 			schema: "dinkuskit.inventory.cloudflare-schema-status/v1",
-			version: 9,
+			version: 10,
 			tables: [
 				"inventory_balances",
+				"inventory_checkout_hold_slots",
+				"inventory_checkout_holds",
 				"inventory_command_results",
 				"inventory_locations",
 				"inventory_opening_balance_confirmations",
@@ -99,9 +101,11 @@ describe("Inventory Cloudflare storage boundary", () => {
 		expect(await exports.default.inspectSkuLocation(key("pool_probe"))).toEqual({
 			schema: {
 				schema: "dinkuskit.inventory.cloudflare-schema-status/v1",
-				version: 9,
+				version: 10,
 				tables: [
 					"inventory_balances",
+					"inventory_checkout_hold_slots",
+					"inventory_checkout_holds",
 					"inventory_command_results",
 					"inventory_locations",
 					"inventory_opening_balance_confirmations",
@@ -119,6 +123,8 @@ describe("Inventory Cloudflare storage boundary", () => {
 			},
 			recordCounts: {
 				balances: 0,
+				checkoutHoldSlots: 0,
+				checkoutHolds: 0,
 				commandResults: 0,
 				confirmations: 0,
 				receipts: 0,
@@ -138,9 +144,132 @@ describe("Inventory Cloudflare storage boundary", () => {
 				.exec("SELECT version FROM inventory_schema_migrations ORDER BY version")
 				.toArray()
 				.map((row) => Number(row.version));
-			expect(versions).toEqual([9]);
+			expect(versions).toEqual([10]);
 			expect(() => initializeCloudflareInventorySchema(state.storage)).not.toThrow();
-			expect(readCloudflareInventorySchemaStatus(state.storage).version).toBe(9);
+			expect(readCloudflareInventorySchemaStatus(state.storage).version).toBe(10);
+		});
+	});
+
+	it("atomically upgrades an exact v9 pool to v10 with zero data loss and enables checkout holds", async ({
+		expect,
+	}) => {
+		const stub = env.INVENTORY_POOLS.getByName("pool_v9_upgrade");
+		await runInDurableObject(stub, async (instance, state) => {
+			state.storage.transactionSync(() => {
+				state.storage.sql.exec("DROP TABLE inventory_checkout_hold_slots").toArray();
+				state.storage.sql.exec("DROP TABLE inventory_checkout_holds").toArray();
+				state.storage.sql.exec("DELETE FROM inventory_schema_migrations").toArray();
+				state.storage.sql
+					.exec("INSERT INTO inventory_schema_migrations (version, applied_at) VALUES (9, 'v9')")
+					.toArray();
+				state.storage.sql
+					.exec(
+						`INSERT INTO inventory_locations (
+							pool_id, location_id, name, name_key, status, version,
+							created_at, updated_at, archived_at
+						) VALUES ('pool_v9_upgrade', 'loc_v9', 'V9 Depot', 'v9 depot', 'active', 1,
+						          '2026-09-26T15:40:00.000Z', '2026-09-26T15:40:00.000Z', NULL)`,
+					)
+					.toArray();
+				state.storage.sql
+					.exec(
+						`INSERT INTO inventory_skus (
+							pool_id, inventory_sku_id, sku, display_name, unit, version,
+							registered_at, registered_by_json
+						) VALUES ('pool_v9_upgrade', 'sku_v9', 'SKU-V9', 'V9 Hat', 'each', 1,
+						          '2026-09-26T15:40:00.000Z', ?)`,
+						JSON.stringify(principal),
+					)
+					.toArray();
+				state.storage.sql
+					.exec(
+						`INSERT INTO inventory_balances (
+							pool_id, location_id, sku_id, on_hand_value, reserved_value,
+							outgoing_transfer_committed_value, available_value, expected_value,
+							in_transit_value, unit, version, has_stock_history
+						) VALUES ('pool_v9_upgrade', 'loc_v9', 'sku_v9', '10', '2', '0', '8', '0', '0', 'each', 3, 1)`,
+					)
+					.toArray();
+				state.storage.sql
+					.exec(
+						`INSERT INTO inventory_reservations (
+							pool_id, reservation_id, order_line_key, status, version, reservation_json
+						) VALUES ('pool_v9_upgrade', 'rsv_v9', 'order_v9:sku_v9', 'not_shipped', 1, '{"reservationId":"rsv_v9"}')`,
+					)
+					.toArray();
+				state.storage.sql
+					.exec(
+						`INSERT INTO inventory_command_results (
+							command_id, command_digest, terminal_result_json
+						) VALUES ('cmd_v9', 'digest_v9', '{"outcome":"committed"}')`,
+					)
+					.toArray();
+				state.storage.sql
+					.exec(
+						`INSERT INTO inventory_receipts (
+							receipt_id, command_id, receipt_json
+						) VALUES ('rcpt_v9', 'cmd_v9', '{"receiptId":"rcpt_v9"}')`,
+					)
+					.toArray();
+			});
+
+			initializeCloudflareInventorySchema(state.storage);
+
+			expect(
+				state.storage.sql
+					.exec("SELECT version FROM inventory_schema_migrations ORDER BY version")
+					.toArray()
+					.map((row) => Number(row.version)),
+			).toEqual([9, 10]);
+			expect(readCloudflareInventorySchemaStatus(state.storage).version).toBe(10);
+
+			const store = createCloudflareSqliteInventoryStore({
+				storage: state.storage,
+				poolId: "pool_v9_upgrade",
+			});
+			expect(
+				await store.readBalance({
+					poolId: "pool_v9_upgrade",
+					locationId: "loc_v9",
+					skuId: "sku_v9",
+				}),
+			).toMatchObject({
+				onHand: { value: "10", unit: "each" },
+				reserved: { value: "2", unit: "each" },
+				available: { value: "8", unit: "each" },
+				version: "3",
+			});
+			expect(
+				state.storage.sql
+					.exec(
+						`SELECT
+							(SELECT count(*) FROM inventory_locations) AS locations,
+							(SELECT count(*) FROM inventory_skus) AS skus,
+							(SELECT count(*) FROM inventory_reservations) AS reservations,
+							(SELECT count(*) FROM inventory_command_results) AS commands,
+							(SELECT count(*) FROM inventory_receipts) AS receipts`,
+					)
+					.one(),
+			).toEqual({
+				locations: 1,
+				skus: 1,
+				reservations: 1,
+				commands: 1,
+				receipts: 1,
+			});
+
+			const pin = await instance.pinCheckoutHold(
+				"pool_v9_upgrade",
+				{
+					orderId: "order_v9_upgrade",
+					generation: 1,
+					kind: "stock",
+					operationKey: "pin_v9_1",
+				},
+				{ siteId: "site_test", principal },
+			);
+			expect(pin.ok).toBe(true);
+			expect(() => initializeCloudflareInventorySchema(state.storage)).not.toThrow();
 		});
 	});
 
@@ -150,6 +279,8 @@ describe("Inventory Cloudflare storage boundary", () => {
 		const stub = env.INVENTORY_POOLS.getByName("pool_v3_upgrade");
 		await runInDurableObject(stub, async (_instance, state) => {
 			state.storage.transactionSync(() => {
+				state.storage.sql.exec("DROP TABLE inventory_checkout_hold_slots").toArray();
+				state.storage.sql.exec("DROP TABLE inventory_checkout_holds").toArray();
 				state.storage.sql.exec("DROP TABLE inventory_reservations").toArray();
 				state.storage.sql.exec("DROP TABLE inventory_transfers").toArray();
 				state.storage.sql
@@ -183,7 +314,7 @@ describe("Inventory Cloudflare storage boundary", () => {
 					.exec("SELECT version FROM inventory_schema_migrations ORDER BY version")
 					.toArray()
 					.map((row) => Number(row.version)),
-			).toEqual([3, 4, 5, 6, 7, 8, 9]);
+			).toEqual([3, 4, 5, 6, 7, 8, 9, 10]);
 			const store = createCloudflareSqliteInventoryStore({
 				storage: state.storage,
 				poolId: "pool_v3_upgrade",
@@ -216,6 +347,8 @@ describe("Inventory Cloudflare storage boundary", () => {
 		const stub = env.INVENTORY_POOLS.getByName("pool_v2_upgrade");
 		await runInDurableObject(stub, async (_instance, state) => {
 			state.storage.transactionSync(() => {
+				state.storage.sql.exec("DROP TABLE inventory_checkout_hold_slots").toArray();
+				state.storage.sql.exec("DROP TABLE inventory_checkout_holds").toArray();
 				state.storage.sql.exec("DROP TABLE inventory_reservations").toArray();
 				state.storage.sql.exec("DROP TABLE inventory_transfers").toArray();
 				state.storage.sql.exec("DROP TABLE inventory_skus").toArray();
@@ -296,7 +429,7 @@ describe("Inventory Cloudflare storage boundary", () => {
 					.exec("SELECT version FROM inventory_schema_migrations ORDER BY version")
 					.toArray()
 					.map((row) => Number(row.version)),
-			).toEqual([2, 3, 4, 5, 6, 7, 8, 9]);
+			).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10]);
 			const store = createCloudflareSqliteInventoryStore({
 				storage: state.storage,
 				poolId: "pool_v2_upgrade",
@@ -355,6 +488,8 @@ describe("Inventory Cloudflare storage boundary", () => {
 		const stub = env.INVENTORY_POOLS.getByName("pool_v2_conflicting_units");
 		await runInDurableObject(stub, async (_instance, state) => {
 			state.storage.transactionSync(() => {
+				state.storage.sql.exec("DROP TABLE inventory_checkout_hold_slots").toArray();
+				state.storage.sql.exec("DROP TABLE inventory_checkout_holds").toArray();
 				state.storage.sql.exec("DROP TABLE inventory_reservations").toArray();
 				state.storage.sql.exec("DROP TABLE inventory_transfers").toArray();
 				state.storage.sql.exec("DROP TABLE inventory_skus").toArray();

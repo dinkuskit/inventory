@@ -1,4 +1,18 @@
 import { MANAGED_SKU_UNITS } from "../service/src/features/managed-sku/index.ts";
+import {
+	CHECKOUT_HOLD_CAPABILITIES_SCHEMA,
+	CHECKOUT_HOLD_NOT_HELD_RECEIPT_SCHEMA,
+	CHECKOUT_HOLD_PROTOCOL_VERSION,
+	CHECKOUT_HOLD_RECEIPT_SCHEMA,
+	CHECKOUT_HOLD_REF_FORMAT,
+	CHECKOUT_HOLD_REF_VERSION,
+	InvalidCheckoutHoldRequestError,
+	negotiateCheckoutHoldCapabilities,
+	normalizeConsumeCheckoutHoldInput,
+	normalizePinCheckoutHoldInput,
+	normalizeReleaseCheckoutHoldInput,
+	type NormalizedCheckoutHoldInput,
+} from "../service/src/features/checkout-inventory/index.ts";
 import type { SandboxedPlugin } from "emdash/plugin";
 import { pluginResponse } from "emdash/plugin";
 import type { PluginContext } from "emdash";
@@ -1517,10 +1531,216 @@ async function handleAdmin(routeCtx: { input: unknown; user?: { id?: string } },
 	}
 }
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+class InventoryPluginRouteError extends Error {
+	override name = "PluginRouteError";
+	readonly code: string;
+	readonly status: number;
+	constructor(code: string, message: string, status: number) {
+		super(`${code}: ${message}`);
+		this.code = code;
+		this.status = status;
+	}
+}
+
+function assertStoreOnly(routeCtx: { user?: unknown }) {
+	if (routeCtx.user) {
+		throw new InventoryPluginRouteError("STORE_ONLY", "Only the store's own code may use this door.", 403);
+	}
+}
+
+async function callHoldService(
+	ctx: PluginContext,
+	endpoint: string,
+	payload: unknown,
+): Promise<Record<string, unknown>> {
+	let stored: Awaited<ReturnType<typeof readSession>>;
+	try {
+		stored = await readSession(ctx);
+	} catch {
+		throw new InventoryPluginRouteError("PROVIDER_UNAVAILABLE", "Inventory session could not be read.", 503);
+	}
+	if (!stored || stored.session.phase !== "token" || stored.session.expiresAt <= Date.now()) {
+		throw new InventoryPluginRouteError("INVENTORY_NOT_CONNECTED", "Inventory is not connected for this store.", 409);
+	}
+	let response: Response;
+	let body: unknown;
+	try {
+		({ response, body } = await fetchJson(ctx, SERVICE + endpoint, {
+			method: "POST",
+			headers: apiHeaders(stored.session.token, stored.session.siteId),
+			body: JSON.stringify(payload),
+		}));
+	} catch {
+		throw new InventoryPluginRouteError("PROVIDER_UNAVAILABLE", "Inventory service is unavailable.", 503);
+	}
+	if (!response.ok) {
+		if (isPlainRecord(body)) {
+			if (typeof body.code === "string" && body.code.length > 0) {
+				const message = typeof body.message === "string" ? body.message : "Inventory checkout hold rejected.";
+				throw new InventoryPluginRouteError(body.code, message, response.status);
+			}
+			if (body.error === "inventory_not_ready") {
+				throw new InventoryPluginRouteError("INVENTORY_NOT_CONNECTED", "Inventory connection is not ready.", 409);
+			}
+		}
+		if (response.status === 401) {
+			throw new InventoryPluginRouteError("INVENTORY_NOT_CONNECTED", "Inventory authorization failed.", 409);
+		}
+		throw new InventoryPluginRouteError("PROVIDER_UNAVAILABLE", "Inventory service request failed.", 503);
+	}
+	if (!isPlainRecord(body) || body.ok !== true) {
+		throw new InventoryPluginRouteError("PROVIDER_UNAVAILABLE", "Inventory service returned a malformed hold acknowledgement.", 502);
+	}
+	return body;
+}
+
+function assertHoldAckMatches(
+	action: "pin" | "release" | "consume",
+	body: Record<string, unknown>,
+	normalized: NormalizedCheckoutHoldInput,
+) {
+	const receipt = body.receipt;
+	if (!isPlainRecord(receipt) ||
+		body.orderId !== normalized.orderId ||
+		body.generation !== normalized.generation ||
+		body.holdKind !== normalized.holdKind ||
+		body.holdRef !== normalized.holdRef ||
+		receipt.orderId !== normalized.orderId ||
+		receipt.generation !== normalized.generation ||
+		receipt.holdKind !== normalized.holdKind ||
+		receipt.holdRef !== normalized.holdRef ||
+		typeof receipt.receiptId !== "string" ||
+		receipt.receiptId.length === 0) {
+		throw new InventoryPluginRouteError("PROVIDER_UNAVAILABLE", "Inventory service returned a mismatched hold receipt.", 502);
+	}
+	if (action === "pin") {
+		if (body.outcome !== "pinned" || receipt.schema !== CHECKOUT_HOLD_RECEIPT_SCHEMA || receipt.outcome !== "pinned") {
+			throw new InventoryPluginRouteError("PROVIDER_UNAVAILABLE", "Inventory service returned an invalid pin acknowledgement.", 502);
+		}
+		return;
+	}
+	if (action === "consume") {
+		if (body.outcome !== "consumed" || receipt.schema !== CHECKOUT_HOLD_RECEIPT_SCHEMA || receipt.outcome !== "consumed") {
+			throw new InventoryPluginRouteError("PROVIDER_UNAVAILABLE", "Inventory service returned an invalid consume acknowledgement.", 502);
+		}
+		return;
+	}
+	const validRelease = body.outcome === "released" && body.notHeld === false &&
+		receipt.schema === CHECKOUT_HOLD_RECEIPT_SCHEMA && receipt.outcome === "released";
+	const validNotHeld = body.outcome === "not-held" && body.notHeld === true &&
+		receipt.schema === CHECKOUT_HOLD_NOT_HELD_RECEIPT_SCHEMA && receipt.outcome === "not-held" && receipt.fencedPin === true;
+	if (!validRelease && !validNotHeld) {
+		throw new InventoryPluginRouteError("PROVIDER_UNAVAILABLE", "Inventory service returned an invalid release acknowledgement.", 502);
+	}
+}
+
+async function handleHoldsCapabilities(routeCtx: { input: unknown; user?: unknown }, ctx: PluginContext) {
+	assertStoreOnly(routeCtx);
+	try {
+		negotiateCheckoutHoldCapabilities(routeCtx.input);
+	} catch (error) {
+		if (error instanceof InvalidCheckoutHoldRequestError) {
+			throw new InventoryPluginRouteError(
+				error.code === "INVALID_HOLD_REQUEST" ? "BAD_REQUEST" : error.code,
+				error.message,
+				error.code === "PROTOCOL_VERSION_MISMATCH" ? 409 : 400,
+			);
+		}
+		throw error;
+	}
+	const body = await callHoldService(ctx, "/v1/checkout/holds/capabilities", routeCtx.input ?? {});
+	const caps = body.capabilities;
+	if (body.schema !== CHECKOUT_HOLD_CAPABILITIES_SCHEMA ||
+		body.protocolVersion !== CHECKOUT_HOLD_PROTOCOL_VERSION ||
+		body.holdRefVersion !== CHECKOUT_HOLD_REF_VERSION ||
+		body.holdRefFormat !== CHECKOUT_HOLD_REF_FORMAT ||
+		body.notHeldReceiptSchema !== CHECKOUT_HOLD_NOT_HELD_RECEIPT_SCHEMA ||
+		body.holdReceiptSchema !== CHECKOUT_HOLD_RECEIPT_SCHEMA ||
+		!isPlainRecord(caps) ||
+		caps.deterministicHoldRefs !== true ||
+		caps.durableNotHeldFencing !== true ||
+		caps.generationFencing !== true ||
+		caps.atomicConsumptionSerialization !== true ||
+		caps.supersessionGate !== "prohibit_unresolved_release") {
+		throw new InventoryPluginRouteError("PROTOCOL_VERSION_MISMATCH", "Inventory service hold capabilities did not match expected protocol.", 409);
+	}
+	return body;
+}
+
+async function handleHoldAction(
+	action: "pin" | "release" | "consume",
+	routeCtx: { input: unknown; user?: unknown },
+	ctx: PluginContext,
+) {
+	assertStoreOnly(routeCtx);
+	let normalized: NormalizedCheckoutHoldInput;
+	try {
+		normalized = action === "pin"
+			? normalizePinCheckoutHoldInput(routeCtx.input)
+			: action === "release"
+				? normalizeReleaseCheckoutHoldInput(routeCtx.input)
+				: normalizeConsumeCheckoutHoldInput(routeCtx.input);
+	} catch (error) {
+		if (error instanceof InvalidCheckoutHoldRequestError) {
+			throw new InventoryPluginRouteError("BAD_REQUEST", error.message, 400);
+		}
+		throw error;
+	}
+	const payload = action === "pin"
+		? {
+			orderId: normalized.orderId,
+			generation: normalized.generation,
+			holdKind: normalized.holdKind,
+			holdRef: normalized.holdRef,
+			operationKey: normalized.operationKey,
+			...(normalized.attemptId !== null ? { attemptId: normalized.attemptId } : {}),
+			...(normalized.linkedOperationId !== null ? { linkedOperationId: normalized.linkedOperationId } : {}),
+		}
+		: {
+			orderId: normalized.orderId,
+			generation: normalized.generation,
+			holdKind: normalized.holdKind,
+			holdRef: normalized.holdRef,
+			operationKey: normalized.operationKey,
+			...(normalized.attemptId !== null ? { attemptId: normalized.attemptId } : {}),
+		};
+	const body = await callHoldService(ctx, `/v1/checkout/holds/${action}`, payload);
+	assertHoldAckMatches(action, body, normalized);
+	return body;
+}
+
 const plugin: SandboxedPlugin = { routes: {
 	admin: {
 		permission: "plugins:manage",
 		handler: async (routeCtx, ctx) => handleAdmin(routeCtx, ctx),
+	},
+	"holds/capabilities": {
+		public: false,
+		permission: "plugins:manage",
+		methods: ["POST"],
+		handler: async (routeCtx, ctx) => handleHoldsCapabilities(routeCtx, ctx),
+	},
+	"holds/pin": {
+		public: false,
+		permission: "plugins:manage",
+		methods: ["POST"],
+		handler: async (routeCtx, ctx) => handleHoldAction("pin", routeCtx, ctx),
+	},
+	"holds/release": {
+		public: false,
+		permission: "plugins:manage",
+		methods: ["POST"],
+		handler: async (routeCtx, ctx) => handleHoldAction("release", routeCtx, ctx),
+	},
+	"holds/consume": {
+		public: false,
+		permission: "plugins:manage",
+		methods: ["POST"],
+		handler: async (routeCtx, ctx) => handleHoldAction("consume", routeCtx, ctx),
 	},
 	"store-proof": {
 		public: true,

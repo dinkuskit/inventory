@@ -376,7 +376,7 @@ describe("stock transfer Cloudflare parity", () => {
 					.exec("SELECT version FROM inventory_schema_migrations ORDER BY version")
 					.toArray()
 					.map((row) => Number(row.version)),
-			).toEqual([9]);
+			).toEqual([10]);
 		});
 	});
 
@@ -637,7 +637,7 @@ describe("stock transfer Cloudflare parity", () => {
 					.exec("SELECT version FROM inventory_schema_migrations ORDER BY version")
 					.toArray()
 					.map((row) => Number(row.version)),
-			).toEqual([9]);
+			).toEqual([10]);
 		});
 	});
 
@@ -796,7 +796,7 @@ describe("stock transfer Cloudflare parity", () => {
 					.exec("SELECT version FROM inventory_schema_migrations ORDER BY version")
 					.toArray()
 					.map((row) => Number(row.version)),
-			).toEqual([9]);
+			).toEqual([10]);
 
 			const selectedDone = await read({
 				poolId,

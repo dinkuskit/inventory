@@ -19,6 +19,16 @@ test("the package root composes the checkout-inventory public entry", () => {
 		"createReserveCheckoutBasket",
 		"createReleaseCheckoutBasket",
 		"createCheckoutInventoryPort",
+		"CHECKOUT_HOLD_PROTOCOL_VERSION",
+		"CHECKOUT_HOLD_REF_VERSION",
+		"CHECKOUT_HOLD_NOT_HELD_RECEIPT_SCHEMA",
+		"CHECKOUT_HOLD_RECEIPT_SCHEMA",
+		"formatDeterministicCheckoutHoldRef",
+		"parseDeterministicCheckoutHoldRef",
+		"negotiateCheckoutHoldCapabilities",
+		"createPinCheckoutHold",
+		"createReleaseCheckoutHold",
+		"createConsumeCheckoutHold",
 	]) {
 		assert.equal(root[name], feature[name], `${name} must use the feature entry`);
 	}

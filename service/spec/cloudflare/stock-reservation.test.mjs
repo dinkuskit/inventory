@@ -175,6 +175,8 @@ describe("stock reservation Cloudflare parity", () => {
 				canceledBy: null,
 			};
 			state.storage.transactionSync(() => {
+				state.storage.sql.exec("DROP TABLE inventory_checkout_hold_slots").toArray();
+				state.storage.sql.exec("DROP TABLE inventory_checkout_holds").toArray();
 				state.storage.sql.exec("DROP TABLE inventory_reservations").toArray();
 				state.storage.sql
 					.exec(

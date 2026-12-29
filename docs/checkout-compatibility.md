@@ -32,16 +32,34 @@ at zero. Delivery changes the ticket status only.
    [Pack transport][pack] can submit existing tickets to `POST /v1/stock/pack`.
    It cannot create the initial reservation.
 3. **Hold coordination.** [Host][host] checks a mounted Inventory plugin
-   for private `POST holds/pin` and `POST holds/release` routes. These act
-   on a hold reference. The [plugin][routes] exposes only `admin` and
-   `GET store-proof`. When Host detects the plugin without those routes,
-   it reports `inventory:holds/pin+release`, sets `inventoryHolds` and
-   Commerce’s `pinnedHolds` to false, and prevents replacing a checkout
-   attempt. Host skips the check if the plugin is absent.
+   for private `POST holds/pin`, `POST holds/release`, and `POST holds/capabilities`
+   routes. The [plugin][routes] now exposes private store-only `POST holds/capabilities`,
+   `POST holds/pin`, `POST holds/release`, and `POST holds/consume` routes backed by
+   the [hosted Worker][worker] (`/v1/checkout/holds/*`) and the [pool][pool] SQLite
+   Durable Object (`inventory_checkout_holds` and `inventory_checkout_hold_slots`, schema v10).
+   - **Preflight (`holds/capabilities`):** Returns `ok: true`, `protocolVersion: 1`,
+     `holdRefVersion: 1`, `notHeldReceiptSchema: "dinkuskit.inventory.checkout-hold-not-held/v1"`,
+     and `capabilities.supersessionGate: "prohibit_unresolved_release"`, failing closed on
+     version skew or unconnected sites.
+   - **Deterministic hold refs & durable `not-held` fencing:** Supports deterministic
+     `(orderId, generation, kind)` hold references (`dkh1:<kind>:<generation>:<uri_encoded_order_id>`
+     or explicit `(orderId, generation, kind, holdRef)`). When `holds/release` arrives for an
+     unpinned or never-pinned `(orderId, generation, kind)`, the Pool DO persists a durable
+     `not-held` receipt (`dinkuskit.inventory.checkout-hold-not-held/v1`) that permanently fences
+     any late `holds/pin` for that exact `(orderId, generation, kind)` (`HOLD_FENCED_NOT_HELD`)
+     and returns the original durable receipt on retry.
+   - **Monotonic generation fencing & supersession gate:** `pin`, `release`, superseding `pin`,
+     and `consume` serialize atomically in the Pool DO SQLite transaction against the same
+     `(pool_id, site_id, order_id, hold_kind)` ownership record. Stale-generation releases reject
+     with `STALE_GENERATION`, releases of consumed holds reject with `ALREADY_CONSUMED`, and
+     exact retries return the original durable receipt idempotently. **Ownership supersession is
+     prohibited while an earlier generation has unresolved release obligations**
+     (`UNRESOLVED_RELEASE_OBLIGATION`), preventing supersession races from trapping earlier
+     generations in infinite `STALE_GENERATION` reconciliation loops.
 4. **Ledger access.** The [hosted Worker][worker] supports locations,
-   SKUs, stock, opening counts, adjustments, receipts, packing and transfers.
-   Neither it nor the [pool][pool] exposes HTTP operations for checkout
-   reserve, release, cancellation or expiry.
+   SKUs, stock, opening counts, adjustments, receipts, packing, transfers, and
+   checkout hold coordination (`/v1/checkout/holds/*`). Whole-basket stock
+   reserve/release (`CheckoutInventoryPort`) remains in the pool library.
 
 ## Evidence from 29 December 2026
 
