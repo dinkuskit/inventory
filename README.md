@@ -9,11 +9,11 @@ a receipt for each change.
 
 Install **DinkusKit Inventory** (`dinkus-inventory`) from the EmDash
 Registry for the admin interface. Connect it to an
-[Inventory service](service/README.md) to keep the stock ledger.
+[Inventory service](https://github.com/dinkuskit/inventory/blob/main/service/README.md) to keep the stock ledger.
 Installing the plugin or npm package alone won’t deploy the service.
 
 To try the ledger without a cloud account, follow the
-[local setup guide](docs/implementation/local-pool-units.md#verify-locally).
+[local setup guide](https://github.com/dinkuskit/inventory/blob/main/docs/implementation/local-pool-units.md#verify-locally).
 Those tests use a disposable store. For the admin walkthrough below, use
 a test site connected to the service. You need two active locations and
 permission to manage plugins.
@@ -49,6 +49,6 @@ npm install @dinkuskit/inventory
 
 The package includes the EmDash plugin and the `dinkus-inventory` CLI.
 
-[Setup and implementation](docs/guide.md) ·
-[Stock commands and receipts](docs/COMMAND-RECEIPT-CONTRACT.md) ·
-[CLI](docs/CLI-SPEC.md) · [Verification](docs/implementation/local-pool-units.md#verify-locally)
+[Setup and implementation](https://github.com/dinkuskit/inventory/blob/main/docs/guide.md) ·
+[Stock commands and receipts](https://github.com/dinkuskit/inventory/blob/main/docs/COMMAND-RECEIPT-CONTRACT.md) ·
+[CLI](https://github.com/dinkuskit/inventory/blob/main/docs/CLI-SPEC.md) · [Verification](https://github.com/dinkuskit/inventory/blob/main/docs/implementation/local-pool-units.md#verify-locally)
