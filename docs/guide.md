@@ -21,8 +21,13 @@
 
 ## Install Inventory
 
-Most EmDash sites install **DinkusKit Inventory** (`dinkus-inventory`) directly
-from the EmDash Plugin Registry (`dinkus-inventory-beta` is its test channel).
+The released plugin provides the admin interface. The
+[service](../service/README.md) has no production deployment. To try the
+ledger without a service, use the [local tests](implementation/local-pool-units.md#verify-locally).
+The Registry plugin connects to `inventory.dinkuskit.com` and uses
+`dinkuskit.com` for account approval. It cannot point to a local test
+ledger. For a site with service access, install **DinkusKit Inventory**
+(`dinkus-inventory`) from the Registry. Its test channel is `dinkus-inventory-beta`.
 For the CLI, local testing, or programmatic integration, install the npm
 package:
 
@@ -57,9 +62,9 @@ follow-up warehouse screens.
   standard-format sandboxed EmDash plugin with a real host-rendered Block Kit
   admin GUI. The same plugin artifact must work on a real store without
   storefront-specific code or a site-specific fork.
-- Canonical production truth lives behind an Inventory-owned service. The
-  Cloudflare adapter uses one SQLite-backed Durable Object per physical pool;
-  every site and location mapped to that pool shares the same ledger.
+- A connected site uses the Inventory service as its stock ledger. The
+  Cloudflare adapter uses one SQLite-backed Durable Object per physical pool.
+  Within the service, every site and location mapped to that pool shares the same ledger.
 - Movements are immutable receipts: adjustments, transfers, and stock-in with
   operation-typed reasons. Exactly one writer owns a pool; there is never a second stock
   ledger.
@@ -132,6 +137,9 @@ result, changed contents conflict, stale previews reject, and corrections are
 new linked receipts rather than edits.
 
 ### Local single-store beta (#102)
+
+The local adapter tests exercise reservations without a live checkout.
+Commerce’s Registry build does not make those calls.
 
 Inside the pool Durable Object, pass its `createCloudflareSqliteInventoryStore`
 instance to `createLocalSingleStoreInventory({ store, siteId, poolId })`. Take
