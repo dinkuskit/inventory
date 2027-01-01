@@ -8,6 +8,20 @@ Business-sensitive rationale (figures, forecasts, tenant specifics) lives in
 the operator's private planning repo — cross-referenced here by issue or path —
 and is deliberately never committed to this repository.
 
+## inventory-alt2-standalone-and-do-001 — manual or checkout-managed (locked)
+
+The 2026-12-31 owner decision supersedes the hosted-first Registry flow,
+Connect and public proof requirements below, and narrows the CMS storage
+exclusion to checkout-managed pools. The [Standalone Stock Tracker](standalone.md)
+uses EmDash 1.8.0 plugin storage, with no network access. One root CAS publishes
+balances, immutable SKU references and the pending movement. Freeze advances
+the dataset epoch and permanently retires standalone writing before export.
+Delegation is read-only. No local fallback, second Worker or synchronization.
+The SQLite Durable Object remains the sole engine for automated checkout,
+transfers, pack conversions and shared pools. Prior service and historical
+integration decisions below are retained for context, not as current Registry
+requirements.
+
 ## identity-001 — one product, EmDash-native (locked)
 
 The successor ledger that retires the Katana subscription IS Dinkuskit

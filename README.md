@@ -1,16 +1,15 @@
 # DinkusKit Inventory
 
-See how much stock you have at each location and how much is available
-to sell. If a shop has 12 mugs on the shelf, three reserved for orders
-and two committed to a transfer, **seven are available**. The ledger keeps
-a receipt for each change.
+Track exact counts for up to three locations inside EmDash. The **Standalone
+Stock Tracker** needs no account, network permission or additional Worker.
+It records physical stock, not checkout availability.
 
 ## Status
 
-**The Inventory service has not been deployed for production use.** The
-[service](https://github.com/dinkuskit/inventory/blob/main/service/README.md)
-owns the stock ledger. The released EmDash plugin provides the admin
-interface. Installing the plugin or npm package won’t deploy the service.
+This describes the source build for EmDash 1.8.0, not a Registry release.
+**Automated checkout enforcement requires Checkout-Managed Inventory in the
+Store Worker.** Its SQLite Durable Object is the only writer for managed
+pools. Installing this plugin does not deploy or connect that engine.
 
 [Commerce](https://github.com/dinkuskit/commerce) can use manual availability
 without Inventory. Its Registry build does not reserve stock at checkout.
@@ -25,25 +24,20 @@ disposable ledger and need no store connection or Cloudflare account.
 
 ## Set up a test site
 
-This walkthrough requires a test site with access to the hosted Inventory
-service, two active locations and permission to manage plugins.
+1. As a plugin administrator, open **Inventory** and select **Start standalone
+   inventory** for a new pool. If reinstalling, recover your Host receipt or
+   restore a standalone backup instead. Never start a second writer.
+2. Name **Main** under **Locations**, then **Add SKU**. Choose its permanent
+   unit. Select **Count or edit**, choose the location and record an opening
+   count with a note. Preview and confirm.
+3. Use **Receive stock** for deliveries or a signed adjustment for corrections.
+   Check **Movement log** before retrying any interrupted action.
+4. Under **Backup & handoff**, copy every JSON part. EmDash site export omits
+   plugin storage. Preparing a handoff permanently freezes local editing.
 
-Install **DinkusKit Inventory** (`dinkus-inventory`) from the EmDash
-Registry. As an administrator, select **Connect Inventory**, sign in to
-DinkusKit and approve the site.
-
-## Move two mugs between locations
-
-1. In Inventory, choose a registered SKU with at least two available units
-   in the stockroom. Note the count there and on the shop floor.
-2. Choose the stockroom under **From location** and the shop floor under
-   **To location**. Enter a quantity of 2 and select **Preview location move**.
-3. Review the SKU, unit and locations. Select **Confirm location move**.
-4. Check the receipt and both balances. The stockroom should have two
-   fewer mugs, the shop floor two more and the same total across both.
-
-If the outcome is pending, use **Retry move** on the original request.
-Starting another move could count the change twice.
+See [backup, restore and delegation](https://github.com/dinkuskit/inventory/blob/main/docs/standalone.md)
+for limits and the receipt format. The CLI and optional portable admin target
+service integrations, not standalone storage.
 
 ## Before using real stock
 

@@ -14,6 +14,7 @@ const FEATURE_IDS = [
 	"dinkus.hosted-onboarding",
 	"dinkus.store-connect",
 	"dinkus.local-store",
+	"dinkus.standalone-tracker",
 ];
 
 const FEATURE_STRUCTURE = new Map([
@@ -28,6 +29,7 @@ const FEATURE_STRUCTURE = new Map([
 	["dinkus.hosted-onboarding", "migrated feature"],
 	["dinkus.store-connect", "migrated feature"],
 	["dinkus.local-store", "migrated feature"],
+	["dinkus.standalone-tracker", "Registry plugin"],
 ]);
 
 const FEATURE_SHARED_DEPENDENCIES = new Map([

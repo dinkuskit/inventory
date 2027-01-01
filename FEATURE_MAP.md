@@ -5,8 +5,9 @@ feature owns its listed paths and reaches a migrated feature only through that
 feature's public entry. The service entry `service/src/index.ts` composes
 feature entries; it does not import feature internals.
 
-The ledger and its Workers live in `service/`. The repository root is the
-EmDash plugin and the CLI, which own no stock logic.
+The checkout ledger and its Workers live in `service/`. The root CLI is a
+thin service client. The offline EmDash plugin owns only explicitly started
+standalone datasets, never checkout or delegated inventory.
 
 Managed SKU established the first feature-local pilot and stock adjustment
 follows the same migrated boundary. Opening balance, location
@@ -26,13 +27,14 @@ behavior-preserving migration cycles are confirmed.
 | `dinkus.hosted-onboarding` | Account-authorized site binding, owned-operation selection, frozen provisioning, replay-safe setup status and read-only account metadata overview; no stock ledger | `service/src/features/hosted-onboarding/` | `service/src/features/hosted-onboarding/index.ts` | zod validation; injected control-plane store and pool provisioner | `service/spec/hosted-onboarding/`; `service/spec/hosted-runtime/`; `service/spec/handoff/` | `bin/verify-inventory quick` | `bin/verify-inventory full` | connection input, authenticated principal, operation metadata, state results, overview snapshot/projection and factory | migrated feature |
 | `dinkus.store-connect` | Host-attested store-control challenge, site origin/callback, PKCE S256, public proof receipt, originating-admin bind; no stock ledger or account issuance | `service/src/features/store-connect/` | `service/src/features/store-connect/index.ts`; `service/src/index.ts` | zod validation | `service/spec/store-connect/`; `tests/store-connect/` | `bin/verify-inventory quick` | `bin/verify-inventory full` | site-origin, PKCE, proof receipt, start/token schemas, frozen `/account/connect` verification URI, authoritative `expires_at`, administrator bind helpers | migrated feature |
 | `dinkus.local-store` | Site and pool bound single-writer composition, explicit fulfillment source and checkout ticket ownership (#102, local-single-store-uom-beta-001) | `service/src/features/local-store/` | `service/src/features/local-store/index.ts`; `service/src/index.ts` | `service/src/storage/inventory-store.ts`; `service/src/domain/location-registry.ts`; `service/src/domain/opening-balance.ts`; `service/src/application/location-registry.ts`; `service/src/application/read-inventory.ts`; `service/src/application/preview-confirm-opening-balance.ts`; `service/src/application/set-opening-balance.ts`; `service/src/domain/exact-decimal.ts`; `service/src/domain/sku-admin.ts`; `service/src/admin-contract/index.ts`; managed SKU, adjustment, transfer, reservation and checkout public entries | `service/spec/local-store/`; `service/spec/helpers/local-store-fixture.mjs`; `service/spec/cloudflare/local-store.test.mjs`; `service/spec/cloudflare/admin.test.mjs` | `bin/verify-inventory quick` | `bin/verify-inventory full` | createLocalSingleStoreInventory, createInventoryAdmin (#108), scoped stock operations and checkout fulfillment port | migrated feature |
+| `dinkus.standalone-tracker` | Manual SKU and location catalog, counts, receipts, adjustments, low-stock and history views, backup/restore and one-way handoff (`inventory-alt2-standalone-and-do-001`) | `src/standalone/`; `src/plugin.ts`; `emdash-plugin.jsonc` | `src/plugin.ts` | `service/src/domain/exact-decimal.ts`; EmDash storage, KV, Block Kit and zod/mini | `tests/helpers/tracker.mjs`; `tests/store-connect/`; `scripts/check-registry-bundle.mjs` | `bin/verify-inventory quick` | `bin/verify-inventory full` | private `plugins:manage` admin page; versioned stock JSON and Host receipt | Registry plugin |
 
 ## Toolchain pin
 
 - Exact `emdash@1.8.0` is the development scaffold pin with a lockfile. The
   kernel does not import EmDash; this is not a plugin runtime or
   minimum-compatible-version claim.
-- Prior scaffold install proof: `proof/emdash-0.41.0-pin-20260926/`. Current sandbox proof is recorded with hosted onboarding.
+- Prior scaffold install proof: `proof/emdash-0.41.0-pin-20260926/`. The current workerd proof runs the extracted backend in `tests/store-connect/plugin-site-identity.test.mjs`.
 
 ## Shared kernel and adapter ownership
 
@@ -72,6 +74,6 @@ The feature grain is an Inventory responsibility, not a demand that shared
 storage adapters be duplicated into every feature.
 
 - `service/src/cloudflare/account-connections.ts` is the account-scoped SQLite control plane; it stores connection metadata only. `service/src/cloudflare/hosted-worker.ts` verifies access tokens before routing to account and pool objects.
-- `emdash-plugin.jsonc` and `src/plugin.ts` own the standard sandboxed Block Kit admin plugin, including the private `plugins:manage` Connect route and the public `store-proof` receipt route. Its non-routable service/publisher defaults remain deployment integration boundaries. Website/account issuance is outside this repository.
+- `src/standalone/tracker.ts` owns root publication, immutable versions/facts and fences. `src/standalone/backup.ts` stages validated restores. The Registry plugin has no Connect, public route, network permission or automated holds. `tests/hosted-client.ts` is a pinned historical client for the service compatibility suite only, never packaged.
 
-- Opening-stock transport uses the existing opening-balance kernel; `service/spec/hosted-runtime/opening-stock.test.mjs` and `tests/store-connect/plugin-opening-balance.test.mjs` cover service and plugin admission/retry. `tools/opening-stock-proof*` are explicit synthetic dispatcher/workerd proof fixtures, never deployment entry points.
+- Opening-stock transport uses the existing opening-balance kernel; `service/spec/hosted-runtime/opening-stock.test.mjs` covers hosted admission/retry. The standalone plugin uses its own count protocol. `tools/opening-stock-proof*` are explicit synthetic dispatcher/workerd proof fixtures, never deployment entry points.
