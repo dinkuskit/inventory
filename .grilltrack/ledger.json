@@ -394,6 +394,20 @@
           "review_source_identity": null,
           "to": "implemented",
           "verification_ref": null
+        },
+        {
+          "at": "2027-01-01T14:52:40+00:00",
+          "choice": "Five private offline tools: Editor/Admin inventory_stock_list, inventory_sku_show, inventory_low_stock (physical on-hand <= 1 by default, distinguish logical zero), and inventory_propose_adjustment never mutate or repair. Administrator-only inventory_apply_adjustment requires an independent short-lived signature over the exact proposal, and reuses the fenced tracker root CAS and durable movement receipt. Frozen and delegated return status only.",
+          "from": "implemented",
+          "implementation_ref": "files:src/mcp.ts,src/plugin.ts,src/standalone/tracker.ts,emdash-plugin.jsonc",
+          "note": "verification recorded in cumulative context",
+          "repair_required": false,
+          "review_classifications": [],
+          "review_ref": null,
+          "review_result": null,
+          "review_source_identity": null,
+          "to": "verified",
+          "verification_ref": null
         }
       ],
       "id": "inventory-standalone-mcp-001",
@@ -402,14 +416,22 @@
       "rationale": "One writer, no checkout availability inference, hosted fallback, network, handoff actions or live figures after freeze.",
       "repair_required": false,
       "review_classifications": [],
-      "review_history": [],
-      "review_ref": null,
-      "review_result": null,
-      "review_source_identity": null,
-      "status": "implemented",
+      "review_history": [
+        {
+          "classifications": [],
+          "ref": ".grilltrack/proof/standalone-mcp/PROOF.md",
+          "result": "clean",
+          "reviewed_at": "2027-01-01T14:52:41+00:00",
+          "source_identity": "git:ed1a16ee54748728038c5d6ec5b71116e7ae25bb"
+        }
+      ],
+      "review_ref": ".grilltrack/proof/standalone-mcp/PROOF.md",
+      "review_result": "clean",
+      "review_source_identity": "git:ed1a16ee54748728038c5d6ec5b71116e7ae25bb",
+      "status": "verified",
       "superseded_by": null,
-      "updated_at": "2027-01-01T14:49:59+00:00",
-      "verification_ref": null
+      "updated_at": "2027-01-01T14:52:41+00:00",
+      "verification_ref": ".grilltrack/proof/standalone-mcp/PROOF.md"
     }
   ],
   "last_activation": {
@@ -424,5 +446,5 @@
   "status": "active",
   "title": "Inventory admin location move",
   "track_id": "gt-20261008134240-a94728",
-  "updated_at": "2027-01-01T14:49:59+00:00"
+  "updated_at": "2027-01-01T14:52:41+00:00"
 }
