@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
-	InventoryError, type AdminCommand, type AdminLocationDto, type AdminTransferDto,
+	InventoryError, unitLabel, type AdminCommand, type AdminLocationDto, type AdminTransferDto,
 	type InventoryAdminClient, type InventoryRowDto,
 } from "../../service/src/admin-contract/index.ts";
 
@@ -58,6 +58,11 @@ function appendUnique(existing: AdminTransferDto[], incoming: AdminTransferDto[]
 		}
 	}
 	return merged;
+}
+
+/** Option text shared by the receiving and transfer SKU pickers. */
+export function skuLabel(row: InventoryRowDto): string {
+	return `${row.sku} — ${row.displayName} (${unitLabel(row.unit)})`;
 }
 
 export type Send = (command: AdminCommand) => Promise<boolean>;

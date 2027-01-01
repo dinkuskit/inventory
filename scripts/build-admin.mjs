@@ -12,6 +12,8 @@ const scratch = resolve(root, ".tmp/admin-types");
 const CONTRACT = resolve(root, "service/src/admin-contract/index.ts");
 const UI = resolve(root, "src/admin-ui/index.tsx");
 const REACT = ["react", "react/jsx-runtime"];
+// The host's Kumo supplies components and tokens; a bundled copy would split its React contexts.
+const KUMO = ["@cloudflare/kumo", "@cloudflare/kumo/primitives/dialog"];
 
 const common = { bundle: true, format: "esm", platform: "neutral", target: "es2022", metafile: true, logLevel: "warning" };
 const contract = await build({ ...common, entryPoints: [CONTRACT], outfile: resolve(dist, "admin-contract.mjs") });
@@ -20,7 +22,7 @@ const ui = await build({
 	entryPoints: [UI],
 	outfile: resolve(dist, "admin-ui.mjs"),
 	jsx: "automatic",
-	external: REACT,
+	external: [...REACT, ...KUMO],
 	plugins: [{
 		name: "shared-admin-contract",
 		setup(context) {
@@ -34,9 +36,11 @@ await copyFile(resolve(root, "src/admin-ui/inventory-admin.css"), resolve(dist, 
 const imports = result => Object.values(result.metafile.outputs).flatMap(output => output.imports.map(({ path }) => path));
 if (imports(contract).length) throw new Error(`admin-contract must be self-contained: ${imports(contract).join(", ")}`);
 const uiImports = [...new Set(imports(ui))].sort();
-if (uiImports.some(path => ![...REACT, "./admin-contract.mjs"].includes(path))) {
-	throw new Error(`admin-ui may import only React and the admin contract: ${uiImports.join(", ")}`);
+if (uiImports.some(path => ![...REACT, ...KUMO, "./admin-contract.mjs"].includes(path))) {
+	throw new Error(`admin-ui may import only React, Kumo and the admin contract: ${uiImports.join(", ")}`);
 }
+
+if (!uiImports.includes("@cloudflare/kumo")) throw new Error("admin-ui must render through @cloudflare/kumo");
 
 // Declarations: emit, flatten to dist/admin-types/{admin-contract,admin-ui}, and
 // rewrite source specifiers to the published layout.

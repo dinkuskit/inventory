@@ -1,7 +1,10 @@
+import { Banner, Button, Input, LayerCard, Select, Text } from "@cloudflare/kumo";
 import { useEffect, useRef, useState } from "react";
 import { compareExactDecimal } from "../../service/src/domain/exact-decimal.ts";
 import { packQuantity, quantity, unitLabel, type InventoryRowDto } from "../../service/src/admin-contract/index.ts";
-import type { CommittedCommand, Send } from "./use-admin.ts";
+import { skuLabel, type CommittedCommand, type Send } from "./use-admin.ts";
+
+const entryModes = { units: "Direct quantity", packs: "Packs × size" };
 
 type ReceiveLine = {
 	id: number;
@@ -133,53 +136,49 @@ export function ReceivingView({ rows, busy, send, report, lastCommitted }: Recei
 	}
 
 	return <section className="dk-section" aria-label="Receive delivery">
-		<div className="dk-line">
-			<div><h2>Receive delivery</h2><small>Log a multi-SKU shipment into your primary location, with optional pack conversion.</small></div>
+		<div>
+			<Text variant="heading" size="lg" as="h2">Receive delivery</Text>
+			<Text variant="secondary" size="sm">Log a multi-SKU shipment into your primary location, with optional pack conversion.</Text>
 		</div>
-		{!tracked.length ? <p>Track at least one SKU on the Stock tab before receiving deliveries.</p> :
+		{!tracked.length ? <Text variant="secondary">Track at least one SKU on the Stock tab before receiving deliveries.</Text> :
 		<form onSubmit={event => { event.preventDefault(); void submit(); }}>
 			<fieldset disabled={busy}>
 				<div className="dk-grid-2">
-					<label>PO / Reference # (optional)<input maxLength={120} placeholder="PO-1042" value={poRef} onChange={e => setPoRef(e.target.value)} /></label>
-					<label>Supplier / Note (optional)<input maxLength={300} placeholder="Distributor or delivery note" value={supplierNote} onChange={e => setSupplierNote(e.target.value)} /></label>
+					<Input label="PO / Reference #" required={false} maxLength={120} placeholder="PO-1042" value={poRef} onChange={e => setPoRef(e.target.value)} />
+					<Input label="Supplier / Note" required={false} maxLength={300} placeholder="Distributor or delivery note" value={supplierNote} onChange={e => setSupplierNote(e.target.value)} />
 				</div>
 				<div className="dk-lines">
 					{lines.map((line, index) => {
 						const row = tracked.find(r => r.skuId === line.skuId);
 						const missingSku = line.skuId !== "" && !row;
 						const total = previewTotal(line, row);
-						return <div className="dk-card" key={line.id}>
+						return <LayerCard className="dk-card" key={line.id}>
 							<div className="dk-line">
-								<label>SKU #{index + 1}
-									<select aria-label={`Receive SKU ${index + 1}`} value={line.skuId} onChange={e => update(line.id, { skuId: e.target.value })}>
-										{missingSku && <option value={line.skuId} disabled>Unavailable SKU — choose a tracked SKU</option>}
-										{tracked.map(item => <option key={item.skuId} value={item.skuId}>{item.sku} — {item.displayName} ({unitLabel(item.unit)})</option>)}
-									</select>
-								</label>
-								<label>Entry mode
-									<select aria-label={`Entry mode ${index + 1}`} value={line.mode} onChange={e => update(line.id, { mode: e.target.value as "units" | "packs" })}>
-										<option value="units">Direct quantity</option>
-										<option value="packs">Packs × size</option>
-									</select>
-								</label>
-								{lines.length > 1 && <button type="button" onClick={() => removeLine(line.id)}>Remove</button>}
+								<Select label={`SKU #${index + 1}`} aria-label={`Receive SKU ${index + 1}`} value={line.skuId}
+									renderValue={() => row ? skuLabel(row) : "Unavailable SKU — choose a tracked SKU"}
+									onValueChange={skuId => { if (skuId) update(line.id, { skuId }); }}>
+									{/* Base UI replaces a selected value whose option disappears, so a missing SKU stays listed. */}
+									{missingSku && <Select.Option value={line.skuId} disabled>Unavailable SKU — choose a tracked SKU</Select.Option>}
+									{tracked.map(item => <Select.Option key={item.skuId} value={item.skuId}>{skuLabel(item)}</Select.Option>)}
+								</Select>
+								<Select label="Entry mode" aria-label={`Entry mode ${index + 1}`} value={line.mode} items={entryModes}
+									onValueChange={mode => { if (mode) update(line.id, { mode }); }} />
+								{lines.length > 1 && <Button onClick={() => removeLine(line.id)}>Remove</Button>}
 							</div>
-							{line.mode === "units" ? <label>Quantity{row ? ` (${unitLabel(row.unit)})` : ""}
-								<input aria-label={`Receive quantity ${index + 1}`} required inputMode="decimal" value={line.qty} onChange={e => update(line.id, { qty: e.target.value })} />
-							</label> : <div className="dk-grid-2">
-								<label>Packs<input aria-label={`Packs ${index + 1}`} required inputMode="numeric" value={line.packs} onChange={e => update(line.id, { packs: e.target.value })} /></label>
-								<label>{row ? `${unitLabel(row.unit)} per pack` : "Units per pack"}
-									<input aria-label={`Units per pack ${index + 1}`} required inputMode="decimal" value={line.perPack} onChange={e => update(line.id, { perPack: e.target.value })} />
-								</label>
+							{line.mode === "units" ? <Input label={`Quantity${row ? ` (${unitLabel(row.unit)})` : ""}`}
+								aria-label={`Receive quantity ${index + 1}`} aria-labelledby={undefined} required inputMode="decimal" value={line.qty} onChange={e => update(line.id, { qty: e.target.value })} /> : <div className="dk-grid-2">
+								<Input label="Packs" aria-label={`Packs ${index + 1}`} aria-labelledby={undefined} required inputMode="numeric" value={line.packs} onChange={e => update(line.id, { packs: e.target.value })} />
+								<Input label={row ? `${unitLabel(row.unit)} per pack` : "Units per pack"}
+									aria-label={`Units per pack ${index + 1}`} aria-labelledby={undefined} required inputMode="decimal" value={line.perPack} onChange={e => update(line.id, { perPack: e.target.value })} />
 							</div>}
-							{total && row && <small>Total to receive: <b>{total} {unitLabel(row.unit)}</b></small>}
-						</div>;
+							{total && row && <Text variant="secondary" size="sm">Total to receive: <b>{total} {unitLabel(row.unit)}</b></Text>}
+						</LayerCard>;
 					})}
 				</div>
-				{error && <div role="alert">{error}</div>}
+				{error && <Banner role="alert" variant="error" size="sm" description={error} />}
 				<div className="dk-line">
-					<button type="button" onClick={addLine}>+ Add SKU line</button>
-					<button className="dk-primary">Receive delivery</button>
+					<Button onClick={addLine}>+ Add SKU line</Button>
+					<Button type="submit" variant="primary">Receive delivery</Button>
 				</div>
 			</fieldset>
 		</form>}

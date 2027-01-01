@@ -6,8 +6,8 @@ import { InventoryAdminApp } from "@dinkuskit/inventory/admin-ui";
 import { DEFAULT_DISPLAY, InventoryError } from "@dinkuskit/inventory/admin-contract";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-HTMLDialogElement.prototype.showModal = function () { this.open = true; };
-HTMLDialogElement.prototype.close = function () { this.open = false; };
+Element.prototype.scrollIntoView = () => {}; // Kumo tabs scroll themselves into view; jsdom has no layout
+globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} };
 const mug = { skuId: "one", sku: "MUG", displayName: "Ceramic Pour-Over", category: "Kitchen", version: "1",
 	onHand: "8", reserved: "2", available: "6", quarantine: "0", unit: "each", display: DEFAULT_DISPLAY };
 const bag = { ...mug, skuId: "two", sku: "BAG", displayName: "Canvas Daypack", category: "Outdoor", unit: "kg",
@@ -20,6 +20,14 @@ const find = selector => document.querySelector(selector);
 const label = name => find(`[aria-label="${name}"]`);
 const button = name => [...document.querySelectorAll("button")].find(b => b.textContent === name);
 const click = target => act(async () => (typeof target === "string" ? button(target) : target).click());
+const dialog = (selector = "") => find(`[role=dialog] ${selector}`.trim());
+/** The options of an open Kumo select; closed ones stay mounted elsewhere in the page. */
+const options = trigger => [...document.getElementById(trigger.getAttribute("aria-controls")).querySelectorAll("[role=option]")];
+/** Opens a Kumo select and presses the option with this exact text. */
+const choose = async (trigger, text) => {
+	await click(trigger);
+	await click(options(trigger).find(option => option.textContent === text));
+};
 const key = (input, key) => act(async () => {
 	input.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key }));
 });
@@ -121,55 +129,59 @@ it("filters the KPI categories and low or sold-out tab instantly", async () => {
 it("filters, sorts and tracks with explicit Unit, default display and optional note", async () => {
 	await click("SKU");
 	expect(find("tbody tr").textContent).toContain("BAG");
-	await act(async () => { label("Category").value = "Kitchen"; label("Category").dispatchEvent(new Event("change", { bubbles: true })); });
+	await choose(label("Category"), "Kitchen");
 	expect(document.querySelectorAll("tbody tr")).toHaveLength(2);
 	await type(label("Search inventory"), "cup");
 	expect(document.querySelectorAll("tbody tr")).toHaveLength(1);
 	await click("Untracked"); await click("+ Track");
-	expect(find("dialog select").value).toBe("each");
-	expect(find("dialog option").textContent).toBe("Unit");
-	expect(find("dialog").textContent).not.toMatch(/auto/i);
-	await type(find("dialog input"), "12");
+	const unit = dialog("[role=combobox]");
+	expect(unit.textContent).toBe("Unit");
+	await click(unit);
+	expect(options(unit)[0].textContent).toBe("Unit");
+	expect(options(unit)[0].getAttribute("aria-selected")).toBe("true");
+	await click(options(unit)[0]);
+	expect(dialog().textContent).not.toMatch(/auto/i);
+	await type(dialog("input[inputmode=decimal]"), "12");
 	await click("Track SKU");
 	expect(client.track).toHaveBeenCalledWith(expect.objectContaining({ sku: "CUP", unit: "each", opening: "12", display: DEFAULT_DISPLAY }));
 });
 
 it("drawer adjusts, sets an exact count, logs off-sale stock, edits display and confirms untrack inline", async () => {
 	await click(bag.displayName);
-	expect(find("dialog").open).toBe(true);
+	expect(dialog()).not.toBeNull();
 	expect(find(".dk-equation").textContent).not.toContain("off-sale");
-	expect(button("Adjust (±)").getAttribute("aria-pressed")).toBe("true");
-	await type(find("dialog input"), "+0.1"); await click("Apply adjustment");
-	await click("Set Count"); await type(find("dialog input"), "0.1"); await click("Save count");
+	expect(button("Adjust (±)").getAttribute("aria-selected")).toBe("true");
+	await type(dialog("input"), "+0.1"); await click("Apply adjustment");
+	await click("Set Count"); await type(dialog("input"), "0.1"); await click("Save count");
 	expect(client.adjust.mock.calls.map(([input]) => input.delta)).toEqual(["0.1", "-0.2"]);
 	await click("⋯"); await click("Log return (off-sale)");
-	await type(find("dialog input"), "0.5");
+	await type(dialog("input"), "0.5");
 	rows = [mug, { ...bag, version: "2", quarantine: "0.5" }];
 	await click("Log return");
 	expect(client.quarantine).toHaveBeenCalledWith(expect.objectContaining({ quantity: "0.5" }));
 	expect(find(".dk-equation").textContent).toContain("0.5 off-sale");
-	expect(find("dialog").textContent).not.toMatch(/quarantine/i);
-	await click("Edit"); await type(find("dialog input[type=number]"), "9"); await click("Save");
+	expect(dialog().textContent).not.toMatch(/quarantine/i);
+	await click("Edit"); await type(dialog("input[type=number]"), "9"); await click("Save");
 	expect(client.setDisplay.mock.calls[0][0].display.lowStockThreshold).toBe(9);
 	await click("⋯"); await click("Untrack SKU");
 	expect(client.untrack).not.toHaveBeenCalled();
 	await click("Confirm untrack"); expect(client.untrack).toHaveBeenCalledOnce();
-	expect(find("dialog")).toBeNull();
+	expect(dialog()).toBeNull();
 });
 
 it("explains holds, closes on backdrop and native cancel, and marks a clean revert immutable", async () => {
 	await click(mug.displayName); await click("⋯");
 	expect(button("Untrack SKU").disabled).toBe(true);
-	expect(find("dialog").textContent).toContain("Release all holds");
-	await click(find("dialog")); expect(find("dialog")).toBeNull();
+	expect(dialog().textContent).toContain("Release all holds");
+	await click(find(".dk-backdrop")); expect(dialog()).toBeNull();
 	await click(mug.displayName);
 	client.getReceipts.mockResolvedValue([{ ...receipt, reverted: true }]);
 	rows = [{ ...mug, version: "2" }];
 	await click("Revert");
 	expect(client.revert).toHaveBeenCalledWith(expect.objectContaining({ receiptId: receipt.receiptId, expectedVersion: "1" }));
-	expect(button("Revert")).toBeUndefined(); expect(find("dialog").textContent).toContain("Reverted");
-	await act(async () => { find("dialog").dispatchEvent(new Event("cancel")); });
-	expect(find("dialog")).toBeNull();
+	expect(button("Revert")).toBeUndefined(); expect(dialog().textContent).toContain("Reverted");
+	await key(dialog(), "Escape");
+	expect(dialog()).toBeNull();
 });
 
 it.each([false, true])("409 revert refresh requires explicit confirmation unless held (blocked: %s)", async blocked => {
@@ -178,7 +190,7 @@ it.each([false, true])("409 revert refresh requires explicit confirmation unless
 	client.revert.mockRejectedValueOnce(new InventoryError("VERSION_CONFLICT", "Stock changed", current));
 	await click("Revert");
 	expect(client.revert).toHaveBeenCalledOnce();
-	expect(find("dialog").textContent).toContain(`7 on hand · ${current.reserved} held · ${current.available} available`);
+	expect(dialog().textContent).toContain(`7 on hand · ${current.reserved} held · ${current.available} available`);
 	if (blocked) {
 		expect(button("Confirm revert")).toBeUndefined();
 		expect(button("Revert")).toBeUndefined();
@@ -187,16 +199,26 @@ it.each([false, true])("409 revert refresh requires explicit confirmation unless
 		await click("Confirm revert");
 		expect(client.revert.mock.calls[1][0].expectedVersion).toBe("7");
 		expect(client.revert.mock.calls[1][0].commandId).not.toBe(client.revert.mock.calls[0][0].commandId);
-		expect(find("dialog").textContent).toContain("Already reverted");
+		expect(dialog().textContent).toContain("Already reverted");
 	}
+});
+
+it("renders stock controls, tabs, notices and the drawer through Kumo", async () => {
+	const kumo = element => element?.closest("[data-kumo-component]")?.dataset.kumoComponent;
+	expect(kumo(label("Increase MUG"))).toBe("Button");
+	expect(kumo(label("Category"))).toBe("Select");
+	expect(kumo(button("Tracked"))).toBe("Tabs");
+	// No raw control is left: every button, and no native select, comes from Kumo.
+	expect([...document.querySelectorAll("button")].filter(b => !kumo(b))).toEqual([]);
+	expect(find("select")).toBeNull();
+	await click(mug.displayName);
+	expect(dialog().getAttribute("aria-label")).toBe(mug.displayName);
+	expect([...dialog().querySelectorAll("button")].filter(b => !kumo(b))).toEqual([]);
 });
 
 describe("progressive disclosure: Settings, Batch Receiving, and Multi-Location Transfers", () => {
 	let locations, transfers, fullClient;
-	const selectValue = (el, value) => act(async () => {
-		Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(el, value);
-		el.dispatchEvent(new Event("change", { bubbles: true }));
-	});
+	const MUG = "MUG — Ceramic Pour-Over (Unit)", BAG = "BAG — Canvas Daypack (kg)";
 	async function mountFull(features) {
 		locations = [{ locationId: "loc-main", name: "Main Warehouse", status: "active", version: "1", primary: true }];
 		transfers = [];
@@ -316,14 +338,14 @@ describe("progressive disclosure: Settings, Batch Receiving, and Multi-Location 
 		await type(find('input[placeholder="Distributor or delivery note"]'), "Acme Supply");
 
 		// Line 1: MUG in Packs × size mode (3 packs × 12 = 36)
-		await selectValue(label("Entry mode 1"), "packs");
+		await choose(label("Entry mode 1"), "Packs × size");
 		await type(label("Packs 1"), "3");
 		await type(label("Units per pack 1"), "12");
 		expect(find("section").textContent).toContain("36 Unit");
 
 		// Line 2: BAG in Direct quantity mode (2.5 kg)
 		await click("+ Add SKU line");
-		expect(label("Receive SKU 2").value).toBe("two");
+		expect(label("Receive SKU 2").textContent).toBe(BAG);
 		await type(label("Receive quantity 2"), "2.5");
 
 		await click("Receive delivery");
@@ -338,20 +360,20 @@ describe("progressive disclosure: Settings, Batch Receiving, and Multi-Location 
 
 		// Duplicate SKU rejected before any write; conflict halts batch and preserves remaining line
 		await click("+ Add SKU line");
-		await selectValue(label("Receive SKU 2"), "one");
+		await choose(label("Receive SKU 2"), MUG);
 		await type(label("Receive quantity 1"), "2");
 		await type(label("Receive quantity 2"), "3");
 		await click("Receive delivery");
 		expect(find("[role=alert]").textContent).toContain("Duplicate SKU MUG");
 		expect(fullClient.receive).toHaveBeenCalledTimes(2);
 
-		await selectValue(label("Receive SKU 2"), "two");
+		await choose(label("Receive SKU 2"), BAG);
 		fullClient.receive
 			.mockImplementationOnce(ack)
 			.mockRejectedValueOnce(new InventoryError("VERSION_CONFLICT", "Stock changed", { ...bag, version: "2", onHand: "1" }));
 		await click("Receive delivery");
 		expect(fullClient.receive).toHaveBeenCalledTimes(4);
-		expect(label("Receive SKU 1").value).toBe("two");
+		expect(label("Receive SKU 1").textContent).toBe(BAG);
 		expect(label("Receive SKU 2")).toBeNull();
 	});
 
@@ -412,7 +434,7 @@ describe("progressive disclosure: Settings, Batch Receiving, and Multi-Location 
 	it("consumes delivery and transfer drafts after Retry original command succeeds", async () => {
 		await mountFull({ purchaseOrders: true });
 		await click("Receiving");
-		await selectValue(label("Entry mode 1"), "packs");
+		await choose(label("Entry mode 1"), "Packs × size");
 		await type(label("Packs 1"), "3");
 		await type(label("Units per pack 1"), "12");
 		await click("+ Add SKU line");
@@ -428,7 +450,7 @@ describe("progressive disclosure: Settings, Batch Receiving, and Multi-Location 
 		await click("Retry original command");
 		expect(fullClient.receive).toHaveBeenCalledTimes(2);
 		expect(fullClient.receive.mock.calls[0][0]).toEqual(fullClient.receive.mock.calls[1][0]);
-		expect(label("Receive SKU 1").value).toBe("two");
+		expect(label("Receive SKU 1").textContent).toBe(BAG);
 		expect(label("Receive SKU 2")).toBeNull();
 
 		// Same replay reconciliation for createTransfer
@@ -459,13 +481,39 @@ describe("progressive disclosure: Settings, Batch Receiving, and Multi-Location 
 		fullClient.receive.mockRejectedValueOnce(new InventoryError("NOT_FOUND", "SKU is not tracked."));
 		rows = [bag, cup];
 		await click("Receive delivery");
-		expect(label("Receive SKU 1").value).toBe("one");
-		expect(find("select").textContent).toContain("Unavailable SKU");
+		expect(label("Receive SKU 1").textContent).toContain("Unavailable SKU");
 
 		// Re-submitting refuses instead of receiving 5 into BAG
 		await click("Receive delivery");
 		expect(find("[role=alert]").textContent).toContain("no longer tracked");
 		expect(fullClient.receive).toHaveBeenCalledTimes(1);
+	});
+
+	it("never lets an opened picker fall back to its first SKU when the chosen one disappears", async () => {
+		await mountFull({ purchaseOrders: true });
+		await click("Receiving");
+		// Opening the list registers its options; Base UI resets a value whose option later unmounts.
+		await choose(label("Receive SKU 1"), BAG);
+		await type(label("Receive quantity 1"), "5");
+		fullClient.receive.mockRejectedValueOnce(new InventoryError("NOT_FOUND", "SKU is not tracked."));
+		rows = [mug, cup];
+		await click("Receive delivery");
+		expect(label("Receive SKU 1").textContent).toContain("Unavailable SKU");
+		await click(label("Receive SKU 1"));
+		expect(options(label("Receive SKU 1")).map(option => [option.textContent.includes("Unavailable"), option.getAttribute("aria-disabled") === "true"]))
+			.toEqual([[true, true], [false, false]]);
+		await key(document.activeElement, "Escape");
+		await click("Receive delivery");
+		expect(find("[role=alert]").textContent).toContain("no longer tracked");
+		expect(fullClient.receive).toHaveBeenCalledTimes(1);
+	});
+
+	it("names repeated line fields by their line, not their shared visible label", async () => {
+		await mountFull({ purchaseOrders: true });
+		await click("Receiving");
+		for (const name of ["Receive SKU 1", "Entry mode 1", "Receive quantity 1"]) {
+			expect(label(name).hasAttribute("aria-labelledby"), name).toBe(false);
+		}
 	});
 
 	it("loads subsequent transfer pages via Load more", async () => {
