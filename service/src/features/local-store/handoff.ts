@@ -2,6 +2,7 @@ import * as z from "zod/mini";
 import {
 	decimal, effect, factSchema, identity, locationSchema, positive, skuSchema, validCommand, type Sku,
 } from "../../../../src/standalone/tracker.ts";
+import { normalizeLocationName } from "../../domain/location-registry.ts";
 
 // Preserve exportPart's field order for JSON.stringify. The Registry entry
 // itself must never depend on the Worker or its storage.
@@ -47,6 +48,12 @@ export async function validateFrozenHandoff(input: readonly unknown[], storeId: 
 	const meta = header(parts[0]);
 	if (meta.storeId !== storeId) throw new Error("WRONG_STORE");
 	const { locations, skuCount, factCount } = meta;
+	const normalizedLocations = locations.map(raw => normalizeLocationName(raw));
+	const locationKeys = new Set<string>();
+	for (const { nameKey } of normalizedLocations) {
+		requireValid(!locationKeys.has(nameKey));
+		locationKeys.add(nameKey);
+	}
 	requireValid(meta.epoch > 1 && parts.length === Math.max(1, Math.ceil((skuCount + factCount) / width)));
 	const skus: Sku[] = [];
 	const codes = new Set<string>();
@@ -89,5 +96,5 @@ export async function validateFrozenHandoff(input: readonly unknown[], storeId: 
 			requireValid(amount === (replay[i][j] ?? null) && (!skus[j].archived || amount === null || amount === "0"));
 		}
 	}
-	return { meta, parts, skus, totals, fingerprint: await digest(parts.map(p => p.checksum)) };
+	return { meta, normalizedLocations, parts, skus, totals, fingerprint: await digest(parts.map(p => p.checksum)) };
 }

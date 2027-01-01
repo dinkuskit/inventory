@@ -26,6 +26,8 @@ const compiled = await build({ bundle: true, write: false, format: "esm", extern
 			const pool = env.POOLS.getByName(env.INVENTORY_STORE.poolId);
 			try {
 				if (method === "admin") return await pool.admin(args[0], new Request("https://store.invalid/v1/state"), args[1], []);
+				if (method === "adminPost") return await pool.admin(args[0], new Request("https://store.invalid" + args[2],
+					{ method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(args[3]) }), args[1], []);
 				return Response.json(await pool[method](...args));
 			} catch (error) { return new Response(error.message, {status: 409}); }
 		} };
@@ -211,4 +213,50 @@ test("overlapping 8/16-line baskets, durable generation fences and atomic pack p
 	assert.equal(await reserved(), 0);
 	assert.equal((await send("releaseCheckoutHold", { ...first, generation: 2 })).code, "ALREADY_CONSUMED");
 	assert.equal((await send("consumeCheckoutHold", { ...first, generation: 2, operationKey: "pack" })).alreadyConsumed, true);
+});
+
+test("handoff normalizes imported location keys via NFKC and rejects colliding locations before activation", async t => {
+	const collidingRpc = worker(t);
+	const collidingTracker = await fixture().setup();
+	await collidingTracker.location(collidingTracker.binding(), 1, "Ｗarehouse");
+	await collidingTracker.location(collidingTracker.binding(), 2, "Warehouse");
+	await collidingTracker.freeze(collidingTracker.binding());
+	const collidingPart = await exportPart(collidingTracker, collidingTracker.binding());
+	await assert.rejects(collidingRpc("importHandoff", [collidingPart]), /INVALID_HANDOFF/);
+	assert.deepEqual(await collidingRpc("inspect", "SELECT mode FROM store_authority WHERE id = 1"), [{ mode: "inactive" }]);
+	for (const table of ["inventory_locations", "inventory_balances", "inventory_skus", "store_handoff_parts"]) {
+		assert.deepEqual(await collidingRpc("inspect", `SELECT * FROM ${table}`), []);
+	}
+
+	const rpc = worker(t);
+	const tracker = await fixture().setup();
+	await tracker.location(tracker.binding(), 1, "Ｗarehouse");
+	await tracker.location(tracker.binding(), 2, "Returns");
+	await move(tracker, change("count", "5"));
+	await tracker.freeze(tracker.binding());
+	const part = await exportPart(tracker, tracker.binding());
+	const receipt = await rpc("importHandoff", [part]);
+	assert.deepEqual(
+		await rpc("inspect", "SELECT location_id, name, name_key FROM inventory_locations ORDER BY location_id"),
+		[
+			{ location_id: "location_1", name: "Warehouse", name_key: "warehouse" },
+			{ location_id: "location_2", name: "Returns", name_key: "returns" },
+		],
+	);
+	assert.deepEqual(
+		await rpc("inspect", "SELECT payload FROM store_handoff_parts WHERE part = 1"),
+		[{ payload: JSON.stringify(part) }],
+	);
+	assert.equal((await rpc("readBalance", receipt, "location_1", "sku_1")).balance.onHand.value, "5");
+	await assert.rejects(
+		rpc("adminPost", receipt, actor, "/v1/locations/create", { commandId: "loc-dup-1", name: "Warehouse" }),
+		/already uses this name|location_name_conflict/i,
+	);
+	assert.deepEqual(
+		await rpc("inspect", "SELECT location_id, name_key FROM inventory_locations ORDER BY location_id"),
+		[
+			{ location_id: "location_1", name_key: "warehouse" },
+			{ location_id: "location_2", name_key: "returns" },
+		],
+	);
 });

@@ -28,7 +28,7 @@ export function assertActive(sql: SqlStorage, binding: StoreBinding, expected: S
 export async function importFrozenHandoff(storage: DurableObjectStorage, binding: StoreBinding,
 	input: readonly unknown[]): Promise<DelegationReceipt> {
 	const { poolId, siteId, storeId } = binding;
-	const { meta, parts, skus, totals, fingerprint } = await validateFrozenHandoff(input, storeId);
+	const { meta, normalizedLocations, parts, skus, totals, fingerprint } = await validateFrozenHandoff(input, storeId);
 	const { datasetId, epoch, bundleId } = meta;
 	const { sql } = storage;
 	return storage.transactionSync(() => {
@@ -51,9 +51,9 @@ export async function importFrozenHandoff(storage: DurableObjectStorage, binding
 		const receipt = { storeId, datasetId, epoch, bundleId, delegatedAt, generation, workbench: "/_emdash/admin/inventory" };
 		// Preserve original immutable facts, including archived and zero-count history.
 		for (const part of parts) sql.exec("INSERT INTO store_handoff_parts VALUES (?, ?)", part.part, JSON.stringify(part));
-		for (const [i, name] of meta.locations.entries()) {
+		for (const [i, { name, nameKey }] of normalizedLocations.entries()) {
 			sql.exec(`INSERT INTO inventory_locations (pool_id, location_id, name, name_key, status, version, created_at, updated_at)
-				VALUES (?, ?, ?, ?, 'active', 1, ?, ?)`, poolId, `location_${i + 1}`, name, name.toLowerCase(), delegatedAt, delegatedAt);
+				VALUES (?, ?, ?, ?, 'active', 1, ?, ?)`, poolId, `location_${i + 1}`, name, nameKey, delegatedAt, delegatedAt);
 		}
 		const actor = JSON.stringify({ kind: "system", id: "standalone_handoff", surface: "store_worker" });
 		for (const sku of skus) {
