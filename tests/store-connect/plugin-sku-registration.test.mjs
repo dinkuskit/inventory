@@ -45,3 +45,52 @@ test("nonempty SKU cannot be hidden", async () => {
 	await move(t);
 	await assert.rejects(t.saveSku(t.binding(), { ...sku(), archived: true }), /stock_remaining/);
 });
+
+test("invalid SKU create and rename inputs keep editable forms with actionable field guidance", async () => {
+	const f = fixture();
+	const start = await f.invoke(click(await f.invoke(load), "start"));
+	const add = await f.invoke(click(start, "new"));
+	const longName = "x".repeat(101);
+	for (const [values, expected] of [
+		[{ code: "TEA", name: longName, unit: "kg" }, /100 characters/],
+		[{ code: "   ", name: "Green Tea", unit: "kg" }, /SKU code/],
+		[{ code: "TEA\n1", name: "Green Tea", unit: "kg" }, /100 characters/],
+		[{ code: "TEA", name: "   ", unit: "kg" }, /SKU name/],
+		[{ code: "TEA", name: "Green Tea", unit: "bushel" }, /stock unit/],
+	]) {
+		const refused = await f.invoke(submit(add, "create", values));
+		const banner = refused.blocks.find(b => b.type === "banner");
+		const form = refused.blocks.find(b => b.type === "form" && b.submit.action_id === "create");
+		assert.ok(banner && form, "refused SKU create must return banner and editable form");
+		assert.match(banner.description, expected);
+		assert.equal(form.fields.find(x => x.action_id === "code").initial_value, values.code);
+		assert.equal(form.fields.find(x => x.action_id === "name").initial_value, values.name);
+		assert.equal(form.fields.find(x => x.action_id === "unit").initial_value, values.unit);
+	}
+	const created = await f.invoke(submit(add, "create", { code: "TEA", name: "Green Tea", unit: "kg" }));
+	const addSecond = await f.invoke(click(created, "new"));
+	const dup = await f.invoke(submit(addSecond, "create", { code: "tea", name: "Duplicate Tea", unit: "kg" }));
+	assert.match(dup.blocks.find(b => b.type === "banner").description, /already registered/);
+	const dupForm = dup.blocks.find(b => b.type === "form" && b.submit.action_id === "create");
+	assert.equal(dupForm.fields.find(x => x.action_id === "code").initial_value, "tea");
+	assert.equal(dupForm.fields.find(x => x.action_id === "name").initial_value, "Duplicate Tea");
+	assert.equal(dupForm.fields.find(x => x.action_id === "unit").initial_value, "kg");
+	const createdTwo = await f.invoke(submit(dup, "create", { code: "MUG", name: "Ceramic Mug", unit: "each" }));
+	const editItem = await f.invoke(click(createdTwo, "item"));
+	for (const [values, expected] of [
+		[{ code: "TEA", name: longName }, /100 characters/],
+		[{ code: "", name: "Renamed Tea" }, /SKU code/],
+		[{ code: "TEA", name: "" }, /SKU name/],
+		[{ code: "mug", name: "Colliding Name" }, /already registered/],
+	]) {
+		const refused = await f.invoke(submit(editItem, "rename", values));
+		const banner = refused.blocks.find(b => b.type === "banner");
+		const form = refused.blocks.find(b => b.type === "form" && b.submit.action_id === "rename");
+		assert.ok(banner && form, "refused SKU rename must return banner and editable form");
+		assert.match(banner.description, expected);
+		assert.equal(form.fields.find(x => x.action_id === "code").initial_value, values.code);
+		assert.equal(form.fields.find(x => x.action_id === "name").initial_value, values.name);
+	}
+	const renamed = await f.invoke(submit(editItem, "rename", { code: "TEA-2", name: "Oolong Tea" }));
+	assert.match(JSON.stringify(renamed), /Oolong Tea/);
+});

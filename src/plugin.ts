@@ -3,7 +3,7 @@ import type { PluginContext } from "emdash";
 import type { Block, BlockResponse } from "@emdash-cms/blocks/server";
 import * as z from "zod/mini";
 import { compareExactDecimal } from "../service/src/domain/exact-decimal.ts";
-import { check, decimal, fresh, movement, openTracker, positive, TrackerError, units, type Binding, type Root,
+import { check, decimal, fresh, movement, openTracker, positive, skuSchema, TrackerError, units, type Binding, type Root,
 	type Sku, type Tracker } from "./standalone/tracker.ts";
 import { exportPart, restorePart } from "./standalone/backup.ts";
 
@@ -67,25 +67,50 @@ function list(r: Root, catalog: Sku[], state: Cursor): BlockResponse {
 	}
 	return page(...blocks, ...pager("list", state, rows.length));
 }
+function choice(field: string, label: string, options: { label: string; value: string }[], draft?: Record<string, string>) {
+	const value = draft?.[field];
+	// Never silently substitute the first option for a refused selection.
+	if (draft && !options.some(o => o.value === value)) options.unshift({ label: `Choose ${label}`, value: value || "unset" });
+	return select(field, label, options, value || options[0].value);
+}
 function stockForm(r: Root, state: Cursor, unit?: string, draft?: Record<string, string>) {
-	function choice(field: string, label: string, options: { label: string; value: string }[]) {
-		const value = draft?.[field];
-		// Never silently substitute Main or an exact count for a refused selection.
-		if (draft && !options.some(o => o.value === value)) options.unshift({ label: `Choose ${label}`, value: value || "unset" });
-		return select(field, label, options, value || options[0].value);
-	}
 	return form("preview", "Preview stock change", state,
-		choice("location", "Location", r.locations.map((label, i) => ({ label, value: String(i + 1) }))),
+		choice("location", "Location", r.locations.map((label, i) => ({ label, value: String(i + 1) })), draft),
 		choice("kind", "Operation", [{ label: "Opening balance / exact count", value: "count" },
-			{ label: "Adjust by signed delta", value: "adjust" }, { label: "Receive stock", value: "receive" }]),
+			{ label: "Adjust by signed delta", value: "adjust" }, { label: "Receive stock", value: "receive" }], draft),
 		text("quantity", unit ? `Quantity (${unit})` : "Quantity", draft?.quantity),
 		text("note", "Reason or receiving reference (required)", draft?.note));
 }
-function item(r: Root, s: Sku, b: Binding) {
+function skuCreateForm(b: Binding, draft?: Record<string, string>) {
+	return form("create", "Create SKU", { b }, text("code", "SKU", draft?.code ?? ""), text("name", "Name", draft?.name ?? ""),
+		choice("unit", "Stock unit (permanent)", units.map(value => ({ label: value, value })), draft));
+}
+function item(r: Root, s: Sku, b: Binding, renameDraft?: Record<string, string>, renameError?: string) {
 	const state = { b, id: s.id };
-	return page(info(stock(r, s)), stockForm(r, state, s.unit),
-		form("rename", "Save SKU", state, text("code", "SKU", s.code), text("name", "Name", s.name)),
+	return page(...(renameError ? [{ type: "banner" as const, variant: "alert" as const, title: "Check SKU details", description: renameError }] : []),
+		info(stock(r, s)), stockForm(r, state, s.unit),
+		form("rename", "Save SKU", state, text("code", "SKU", renameDraft ? renameDraft.code ?? "" : s.code),
+			text("name", "Name", renameDraft ? renameDraft.name ?? "" : s.name)),
 		actions(button("archive", "Archive empty SKU", state)), home());
+}
+async function submitSku(t: Tracker, r: Root, b: Binding, existing: Sku | null, v: Record<string, string>): Promise<BlockResponse | null> {
+	const refuse = (description: string) => existing
+		? item(r, existing, b, v, description)
+		: page({ type: "banner", variant: "alert", title: "Check SKU details", description }, skuCreateForm(b, v), home());
+	const code = v.code?.trim() ?? "";
+	if (!code) return refuse("Enter a SKU code.");
+	if (!skuSchema.shape.code.safeParse(code).success) return refuse("Enter a single-line SKU code of at most 100 characters without control characters.");
+	const name = v.name?.trim() ?? "";
+	if (!name) return refuse("Enter a SKU name.");
+	if (!skuSchema.shape.name.safeParse(name).success) return refuse("Enter a single-line SKU name of at most 100 characters without control characters.");
+	if (!existing && !skuSchema.shape.unit.safeParse(v.unit).success) return refuse("Choose a stock unit.");
+	try {
+		await t.saveSku(b, existing ? { ...existing, code, name } : { id: r.skuRefs.length + 1, name, code, unit: v.unit, archived: false });
+		return null;
+	} catch (err) {
+		if (err instanceof TrackerError && err.code === "duplicate_sku") return refuse("That SKU is already registered. Enter a different SKU code.");
+		throw err;
+	}
 }
 const previewErrors: Record<string, string> = {
 	invalid_sku: "This SKU is unavailable. Return to Inventory and select an active SKU.",
@@ -184,14 +209,22 @@ async function handle(ctx: PluginContext, actor: string, input: unknown): Promis
 	if (!r || !b || r.authorityMode !== "standalone") return status(t);
 	const id = state.id ?? 0;
 	switch (a) {
-		case "new": return page(form("create", "Create SKU", { b }, text("code", "SKU"), text("name", "Name"),
-			select("unit", "Stock unit (permanent)", units.map(value => ({ label: value, value })))), home());
-		case "create": await t.saveSku(b, { id: r.skuRefs.length + 1, name: v.name.trim(), code: v.code.trim(), unit: v.unit, archived: false }); break;
+		case "new": return page(skuCreateForm(b), home());
+		case "create": {
+			const refused = await submitSku(t, r, b, null, v);
+			if (refused) return refused;
+			break;
+		}
 		case "item": case "rename": case "archive": {
 			const sku = (await t.catalog())[id - 1];
 			check(sku && !sku.archived);
 			if (a === "item") return item(r, sku, b);
-			await t.saveSku(b, a === "archive" ? { ...sku, archived: true } : { ...sku, code: v.code.trim(), name: v.name.trim() });
+			if (a === "rename") {
+				const refused = await submitSku(t, r, b, sku, v);
+				if (refused) return refused;
+				break;
+			}
+			await t.saveSku(b, { ...sku, archived: true });
 			break;
 		}
 		case "locations": return page(...r.locations.map((name, i) => form("location", "Rename location", { b, id: i + 1 }, text("name", `Location ${i + 1}`, name))),
