@@ -5,6 +5,7 @@ import * as z from "zod/mini";
 import { compareExactDecimal } from "../service/src/domain/exact-decimal.ts";
 import { check, decimal, fresh, movement, openTracker, positive, skuSchema, TrackerError, units, type Binding, type Root,
 	type Sku, type Tracker } from "./standalone/tracker.ts";
+import { inventoryRoutes, inventoryTools } from "./mcp.ts";
 import { exportPart, restorePart } from "./standalone/backup.ts";
 
 const PAGE = 20;
@@ -254,7 +255,9 @@ const messages: Record<string, string> = {
 	invalid_quantity: "Use an exact decimal. Receiving must be positive and stock cannot go below zero.",
 	invalid_backup: "Backup validation failed. Check the file, store and part order.",
 };
-const plugin: SandboxedPlugin = { routes: { admin: {
+// EmDash's build probe accepts Zod Mini schemas and emits their JSON Schema.
+const mcp = { tools: inventoryTools() } as unknown as SandboxedPlugin["mcp"];
+const plugin: SandboxedPlugin = { mcp, routes: { ...inventoryRoutes(), admin: {
 	permission: "plugins:manage",
 	handler: async ({ input, user }, ctx) => {
 		if (!user?.id) return page(info("A signed-in site administrator is required."));

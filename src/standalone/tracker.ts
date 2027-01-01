@@ -4,7 +4,8 @@ import { addExactDecimal, compareExactDecimal } from "../../service/src/domain/e
 
 export class TrackerError extends Error {
 	readonly code: string;
-	constructor(code: string) { super(code); this.code = code; }
+	readonly reason?: string;
+	constructor(code: string, reason?: string) { super(code); this.code = code; this.reason = reason; }
 }
 export function check(condition: unknown, code = "invalid_input"): asserts condition {
 	if (!condition) throw new TrackerError(code);
@@ -63,7 +64,7 @@ function calculate(m: z.infer<typeof movement>, before: string) {
 }
 export function effect(input: unknown, before: string) {
 	const result = calculate(movement.parse(input), before);
-	check(typeof result !== "string", "invalid_quantity");
+	if (typeof result === "string") throw new TrackerError("invalid_quantity", result);
 	return result;
 }
 export function withinCapacity(r: Root) {
@@ -75,7 +76,9 @@ const ROOT = "current";
 const MARKER = "state:inventory-fence";
 
 // One instance per invocation. Never rebase an operation onto a newer revision.
-export async function openTracker(ctx: PluginContext) {
+// MCP snapshots never repair storage. An approved retry may seal only its
+// own pending movement; it cannot repair a fence or replace a UI preview.
+export async function openTracker(ctx: PluginContext, mode: "interactive" | "snapshot" | "approved" = "interactive") {
 	const origin = new URL(ctx.site.url);
 	check(["https:", "http:"].includes(origin.protocol), "site_required");
 	const storeId = origin.origin;
@@ -83,6 +86,7 @@ export async function openTracker(ctx: PluginContext) {
 	const row = await roots.getVersioned(ROOT);
 	let root = row?.value as Root | undefined;
 	let revision = row?.revision ?? null;
+	let publicationStarted = false;
 	const stored = await fences.get(ROOT);
 	const marker = await ctx.kv.get(MARKER);
 	const fence = stored ?? marker;
@@ -90,7 +94,9 @@ export async function openTracker(ctx: PluginContext) {
 	if (fence != null) check(!root || root.authorityMode !== "standalone", "fenced");
 
 	async function publish(next: Root) {
+		check(mode !== "snapshot");
 		withinCapacity(next);
+		publicationStarted = true;
 		const result = await roots.compareAndSet(ROOT, revision, next);
 		check(result.applied, "stale");
 		revision = result.revision;
@@ -104,6 +110,7 @@ export async function openTracker(ctx: PluginContext) {
 		check(root ? b && sameScope(root, b) && b.revision === revision : b === null, "stale");
 	}
 	function writable(b: Binding) {
+		check(mode !== "snapshot");
 		match(b);
 		const r = requireRoot();
 		check(r.authorityMode === "standalone" && fence == null, "fenced");
@@ -136,8 +143,12 @@ export async function openTracker(ctx: PluginContext) {
 		if (stored == null) check((await fences.compareAndSet(ROOT, null, expected)).applied, "stale");
 		if (marker == null) check((await ctx.kv.compareAndSet(MARKER, null, expected)).applied, "stale");
 	}
-	if (root?.authorityMode === "standalone") await drain(root);
-	else if (root) await mirror(root);
+	if (mode === "interactive") {
+		if (root?.authorityMode === "standalone") await drain(root);
+		else if (root) await mirror(root);
+	} else if (root && root.authorityMode !== "standalone") {
+		validateMarkers(fenceSchema.parse({ ...scope(root), bundleId: root.bundleId }));
+	}
 
 	async function catalog(r = requireRoot()) {
 		const keys = r.skuRefs.map((ref, i) => skuKey(r, i + 1, ref));
@@ -195,24 +206,47 @@ export async function openTracker(ctx: PluginContext) {
 		check((await ctx.kv.compareAndSet(slot, prior?.revision ?? null, { b, key, m, actor, expires: Date.now() + 300000 })).applied, "stale");
 		return { key, change, sku };
 	}
-	async function confirm(b: Binding, key: string, actor: string) {
+	async function replay(b: Binding, key: string, actor: string) {
 		const current = requireRoot();
 		check(sameScope(current, b) && current.authorityMode === "standalone", "stale");
-		// After lost acknowledgement, allow only a read of this actor's exact
-		// committed command. Never use the new revision to repeat the effect.
-		if (b.revision !== revision) {
-			const number = Number(key.split(":")[2]);
-			check(Number.isSafeInteger(number) && number > 0 && number <= current.factCount, "stale");
-			const [original] = await history(number, 1);
-			check(original.commandId === key && original.actor === actor && sameScope(current, original), "stale");
-			return original;
+		if (b.revision === revision) return null;
+		// Never rebase a retry. Only the original actor can recover the exact receipt.
+		const number = Number(key.split(":")[2]);
+		check(Number.isSafeInteger(number) && number > 0 && number <= current.factCount, "stale");
+		const pending = current.pendingMovement?.seq === number ? current.pendingMovement : null;
+		const original = pending ?? (await history(number, 1))[0];
+		check(original.commandId === key && original.actor === actor && sameScope(current, original), "stale");
+		if (pending && mode === "approved") {
+			// This exact command already crossed the root CAS in a prior invocation.
+			publicationStarted = true;
+			await drain(current);
 		}
+		return original;
+	}
+	async function confirm(b: Binding, key: string, actor: string) {
+		const original = await replay(b, key, actor);
+		if (original) return original;
 		const r = writable(b);
-		const seq = r.factCount + 1;
 		const intent = await ctx.kv.get<{ b: Binding; key: string; m: z.infer<typeof movement>; actor: string; expires: number }>(previewSlot(r, actor));
 		check(intent && intent.key === key && intent.actor === actor && intent.expires > Date.now(), "invalid_preview");
 		match(intent.b);
-		const m = intent.m;
+		return commit(r, key, actor, intent.m);
+	}
+	async function approvedAdjustment(b: Binding, key: string, actor: string, input: unknown, unit: string, expiresAt: number) {
+		check(mode === "approved");
+		const r = writable(b);
+		const m = movement.parse(input);
+		check(m.kind === "adjust");
+		check(r.locations[m.location - 1], "invalid_stock_location");
+		const sku = (await catalog())[m.sku - 1];
+		check(sku && !sku.archived, "invalid_sku");
+		check(sku.unit === unit, "invalid_unit");
+		check(Date.now() < expiresAt, "approval_expired");
+		return commit(r, key, actor, m);
+	}
+	async function commit(r: Root, key: string, actor: string, m: z.infer<typeof movement>) {
+		check(!r.pendingMovement, "pending");
+		const seq = r.factCount + 1;
 		const onHand = r.onHand.map(line => [...line]);
 		const line = onHand[m.location - 1];
 		const change = effect(m, line[m.sku - 1] ?? "0");
@@ -247,7 +281,8 @@ export async function openTracker(ctx: PluginContext) {
 		check(fence == null && (!root || (root.authorityMode === "standalone" && root.datasetId === next.datasetId && next.epoch > root.epoch)), "fenced");
 		await publish(next);
 	}
-	return { storeId, get root() { return root; }, fenced: fence != null, binding, match, install, catalog, history,
-		saveSku, location, preview, confirm, freeze, delegate };
+	return { storeId, get root() { return root; }, get publicationStarted() { return publicationStarted; },
+		fenced: fence != null, binding, match, install, catalog, history,
+		saveSku, location, preview, confirm, replay, approvedAdjustment, freeze, delegate };
 }
 export type Tracker = Awaited<ReturnType<typeof openTracker>>;

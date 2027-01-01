@@ -39,6 +39,55 @@ See [backup, restore and delegation](https://github.com/dinkuskit/inventory/blob
 for limits and the receipt format. The CLI and optional portable admin target
 service integrations, not standalone storage.
 
+## Inventory MCP tools
+
+Review and enable these private tools in EmDash for the standalone tracker.
+Use a user-bound `mcp:tools:dinkus-inventory` grant. EmDash prefixes each
+name with `dinkus-inventory__`. The tools make no network calls. Frozen and
+delegated datasets return status only; use the Store Worker for live stock.
+
+- Editors and administrators can call `inventory_stock_list` and
+  `inventory_sku_show` (one-based numeric `skuId`). `inventory_low_stock`
+  compares physical **on-hand** to `threshold` (decimal string, inclusive,
+  default `"1"` in each SKU’s unit). All three accept numeric `locationId`.
+  Follow `nextOffset` as `offset` until null. Pages include up to 20 matching
+  active SKU/location pairs. `recorded: false` means logical zero, not a
+  confirmed count. These values are not checkout availability.
+- `inventory_propose_adjustment` takes `skuId`, `locationId`, a signed
+  nonzero `delta` string and a short `note`. It returns an unapproved
+  proposal with exact before/after quantities. It writes nothing.
+- `inventory_apply_adjustment` requires an administrator and an independent
+  signed approval. Pass the unchanged `proposal` and `approval` objects.
+  A stale version needs a fresh proposal and review. After an unknown
+  outcome retry **the same proposal and commandId**, renewing the human
+  approval if necessary. Never submit a replacement adjustment on timeout.
+
+### Provisioning approval
+
+Leave `mcpApprovalPublicKey` empty to disable apply. A store that enables
+it must supply its own independent human review process. Set only the
+raw Ed25519 public key (standard padded base64) in the plugin settings.
+Keep signing and settings access outside the agent’s permissions. The
+signer must independently authenticate the approving administrator, verify
+the store and dataset, and display the full proposal before signing.
+
+Use integer Unix milliseconds with `issuedAt <= now < expiresAt` and a
+lifetime of at most 300,000 ms. Sign the UTF-8 bytes of `JSON.stringify`
+of this ordered array, using the bound administrator’s EmDash user ID
+and exact proposal values (preserve decimal strings and numeric IDs):
+
+```js
+["dinkus-inventory/standalone/v1", "inventory_apply_adjustment", adminId,
+ issuedAt, expiresAt, p.commandId, p.storeId, p.datasetId, p.epoch, p.revision,
+ p.seq, p.skuId, p.locationId, p.unit, p.recorded, p.delta, p.onHandBefore,
+ p.onHandAfter, p.note]
+```
+
+Return `{ issuedAt, expiresAt, signature }` with a standard padded base64
+signature. The tracker publishes the stock change and pending receipt
+in the same root CAS as manual movements. Check **Movement log** before
+resolving interrupted commands. Approvals do not survive a restore or freeze.
+
 ## Before using real stock
 
 Start with an approved physical count and reviewed opening balances.

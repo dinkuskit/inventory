@@ -1,6 +1,7 @@
 # Standalone Stock Tracker · EmDash 1.8.0
 
 The Registry build has one private `plugins:manage` page at `/inventory`.
+Its [five private MCP tools](../README.md#inventory-mcp-tools) use the same local tracker.
 It neither contacts an account service nor reads legacy connection settings.
 It doesn't migrate existing hosted stock. **Do not start a new writer for a
 pool that already has one.** Checkout holds, multi-store pools, in-transit

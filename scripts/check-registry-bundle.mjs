@@ -27,8 +27,22 @@ const leaked = [
 if (leaked.length) throw new Error(`forbidden Registry backend dependency: ${leaked.join(", ")}`);
 if (manifest.id !== "dinkus-inventory") throw new Error(`unexpected plugin id ${manifest.id}`);
 if (backend.byteLength > 120 * 1024) throw new Error("Registry backend exceeds 120 KiB reserve");
-if (manifest.allowedHosts?.length || manifest.capabilities?.length || manifest.routes.length !== 1 ||
-    manifest.routes[0].name !== "admin" || manifest.routes[0].public) throw new Error("expected only private offline admin");
+const tools = ["inventory_stock_list", "inventory_sku_show", "inventory_low_stock", "inventory_propose_adjustment", "inventory_apply_adjustment"];
+const expected = ["admin", ...tools];
+if (manifest.allowedHosts?.length || manifest.capabilities?.length || manifest.routes.length !== expected.length ||
+    manifest.mcp?.tools.length !== tools.length) throw new Error("expected only private offline admin and five MCP tools");
+for (const name of expected) {
+  const route = manifest.routes.find(r => r.name === name);
+  const admin = name === "admin" || name === "inventory_apply_adjustment";
+  if (!route || route.public || route.response === "raw" || route.permission !== (admin ? "plugins:manage" : "plugins:read")) {
+    throw new Error(`invalid private route: ${name}`);
+  }
+  if (name === "admin") continue;
+  const tool = manifest.mcp.tools.find(t => t.name === name);
+  if (route.methods?.join() !== "POST" || !tool || tool.route !== name || tool.permission !== route.permission || tool.destructive !== admin) {
+    throw new Error(`invalid MCP declaration: ${name}`);
+  }
+}
 console.log([
   "registry_bundle=pass",
   `backend_bytes=${backend.byteLength}`,

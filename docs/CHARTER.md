@@ -22,6 +22,16 @@ transfers, pack conversions and shared pools. Prior service and historical
 integration decisions below are retained for context, not as current Registry
 requirements.
 
+## inventory-standalone-mcp-001 — scoped standalone tools (locked)
+
+For #135 only, five private EmDash MCP tools use the standalone tracker.
+Editor and administrator stock reads and adjustment suggestions never write
+or repair storage. Low stock uses physical on-hand (default ≤ 1), not checkout
+availability. Apply requires a bound administrator and independent short-lived
+approval of the exact change, committing through the existing tracker root CAS
+and movement receipt. Frozen and delegated datasets expose status only. No
+network, checkout access, handoff action or other writer is added.
+
 ## identity-001 — one product, EmDash-native (locked)
 
 The successor ledger that retires the Katana subscription IS Dinkuskit

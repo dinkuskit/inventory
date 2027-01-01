@@ -3,7 +3,8 @@ import test from "node:test";
 import { readFile } from "node:fs/promises";
 import { registerHooks } from "node:module";
 import { channel } from "node:diagnostics_channel";
-import { fresh, skuKey } from "../../src/standalone/tracker.ts";
+import { signer } from "../helpers/inventory-approval.mjs";
+import { fresh, skuKey, withinCapacity } from "../../src/standalone/tracker.ts";
 import { readFileSync } from "node:fs";
 import { checkStockDrafts, click, code, load, receipt, site, submit, validate } from "../helpers/tracker.mjs";
 
@@ -31,7 +32,9 @@ async function sandbox(t, installed = false) {
 	const artifact = path => readFile(new URL(`../../.tmp/registry-bundle/extracted/${path}`, import.meta.url), "utf8");
 	const manifest = JSON.parse(await artifact("manifest.json"));
 	const backend = await artifact("backend.js");
-	assert.deepEqual(manifest.routes, [{ name: "admin", permission: "plugins:manage" }]);
+	assert.deepEqual(manifest.routes.filter(r => r.name === "admin"), [{ name: "admin", permission: "plugins:manage" }]);
+	assert.equal(manifest.routes.length, 6);
+	assert.ok(manifest.routes.every(r => !r.public));
 	assert.deepEqual(manifest.capabilities, []);
 	assert.deepEqual(manifest.allowedHosts, []);
 	assert.ok(Buffer.byteLength(backend) < 122880);
@@ -47,23 +50,23 @@ async function sandbox(t, installed = false) {
 			if (key !== prefix + "manifest.json" && key !== prefix + "backend.js") throw Error("No such bundle file");
 			return { body: new Response(await artifact(key.slice(prefix.length))).body };
 		} }), sandboxEnabled: true, siteInfo: { name: "Test store", url: site, locale: "en" },
-		sandboxedPluginEntries: installed ? [] : [{ ...manifest, options: {}, code: backend, adminPages: manifest.admin.pages }],
+		sandboxedPluginEntries: installed ? [] : [{ ...manifest, options: {}, code: backend, adminPages: manifest.admin.pages, settingsSchema: manifest.admin.settingsSchema }],
 		createSandboxRunner: opts => (runner = new WorkerdSandboxRunner({ ...opts,
 			httpFetch: async () => { networkCalls++; throw Error("Unexpected network request"); },
 		})) });
 	t.after(async () => { await runtime.shutdown(); await runner.terminateAll(); await runtime.db.destroy(); });
 	assert.ok(runner.isAvailable());
-	async function dispatch(input, role = 50) {
-		return dispatchPluginApiRequest({ runtime, pluginId: manifest.id, path: "admin",
+	async function dispatch(input, role = 50, path = "admin") {
+		return dispatchPluginApiRequest({ runtime, pluginId: manifest.id, path,
 			user: { id: "admin", email: "fixture@example.invalid", name: "Fixture", role, createdAt: new Date().toISOString() },
-			request: new Request(`${site}/_emdash/api/plugins/${manifest.id}/admin`, { method: "POST",
+			request: new Request(`${site}/_emdash/api/plugins/${manifest.id}/${path}`, { method: "POST",
 				headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" }, body: JSON.stringify(input) }) });
 	}
 	const bridge = channel("http.server.request.start");
 	const calls = [], operations = [], kvKeys = [];
 	function count({ request }) {
 		const url = request.url;
-		if (/\/(storage|kv)\//.test(url)) calls.push(url);
+		if (/\/(storage|kv|settings)\//.test(url)) calls.push(url);
 		operations.push(url);
 		if (url.includes("/kv/")) {
 			let body = "";
@@ -149,7 +152,30 @@ test("installed v0.1.1 → standalone Registry: encrypted session and hosted int
 });
 
 test("Registry backend runs offline under the pinned EmDash dispatcher, SQLite storage and workerd", async t => {
-	const { runtime, manifest, dispatch, send, calls } = await sandbox(t);
+	const { runtime, manifest, dispatch, send, calls, networkCalls } = await sandbox(t);
+	const tools = await runtime.getPluginMcpTools(manifest.id);
+	const names = ["inventory_stock_list", "inventory_sku_show", "inventory_low_stock", "inventory_propose_adjustment", "inventory_apply_adjustment"];
+	assert.deepEqual(tools.map(tool => tool.mcpName), names.map(name => `dinkus-inventory__${name}`));
+	const [list, show, low, propose, apply] = names;
+	for (const tool of tools) {
+		assert.equal(tool.route, tool.name);
+		assert.equal(tool.destructive, tool.name === apply);
+		assert.equal(tool.permission, tool.name === apply ? "plugins:manage" : "plugins:read");
+		assert.equal(tool.inputSchema.safeParse({ token: "unexpected" }).success, false);
+	}
+	assert.equal((await dispatch({}, 40, apply)).status, 403);
+	assert.equal((await dispatch({}, 30, list)).status, 403);
+	async function invoke(name, args, budget) {
+		const input = tools.find(tool => tool.name === name).inputSchema.parse(args);
+		calls.length = 0;
+		const response = await dispatch(input, name === apply ? 50 : 40, name);
+		const result = await response.json();
+		assert.equal(response.status, 200, JSON.stringify(result));
+		assert.equal(calls.length, budget, calls.join(", "));
+		assert.ok(calls.length <= 24);
+		assert.equal(networkCalls(), 0);
+		return result.data;
+	}
 	assert.equal((await dispatch(load, 10)).status, 403);
 	// Seed a synthetic full catalog in the disposable host, then read through
 	// the unchanged backend, including the actual getMany bridge and SQL batches.
@@ -167,6 +193,42 @@ test("Registry backend runs offline under the pinned EmDash dispatcher, SQLite s
 	const scale = await send(load);
 	assert.match(JSON.stringify(scale), /4000 SKUs/);
 	assert.equal(calls.filter(url => url.endsWith("storage/getMany")).length, 1);
+	assert.equal((await invoke(list, {}, 4)).nextOffset, 20);
+	assert.equal((await invoke(show, { skuId: 4000 }, 4)).items.length, 3);
+	assert.deepEqual((await invoke(low, {}, 4)).items, []);
+	const { publicKey, sign } = await signer();
+	const { OptionsRepository, createSettingsAccess } = await import("emdash/internal/plugins/host");
+	const settings = createSettingsAccess(new OptionsRepository(runtime.db), manifest.id, manifest.admin.settingsSchema);
+	const correction = { skuId: 4000, locationId: 3, delta: "-100", note: "Count" };
+	const refused = await dispatch({ ...correction, delta: "-101" }, 40, propose);
+	assert.equal(refused.status, 400);
+	assert.match((await refused.json()).error.message, /Stock cannot go below zero/);
+	const { proposal } = await invoke(propose, correction, 4);
+	const input = await sign(proposal);
+	assert.equal((await invoke(apply, input, 1)).error, "Not authorized");
+	await settings.set("mcpApprovalPublicKey", publicKey);
+	const committed = await invoke(apply, input, 8);
+	assert.equal(committed.receipt.after, "0.125");
+	assert.deepEqual(await invoke(apply, input, 5), committed);
+	assert.equal((await invoke(low, {}, 4)).items[0].skuId, 4000);
+	// A valid near-full snapshot fits, but publishing its pending fact would
+	// consume the handoff reserve. The signed command must stop before CAS.
+	// Widen selected decimal strings by ten bytes each, leaving < 10 bytes.
+	const room = 256 * 1024 - 2048 - Buffer.byteLength(JSON.stringify(full));
+	full.onHand[0].fill("1000000000000.125", 0, Math.floor(room / 10));
+	withinCapacity(full);
+	await runtime.db.updateTable("_plugin_storage").set({ data: JSON.stringify(full) })
+		.where("plugin_id", "=", manifest.id).where("collection", "=", "roots").execute();
+	const signed = await sign((await invoke(propose, correction, 4)).proposal);
+	calls.length = 0;
+	const capacity = await dispatch(signed, 50, apply);
+	assert.equal(capacity.status, 400);
+	const { error } = await capacity.json();
+	assert.match(error.message, /Standalone capacity reached/);
+	assert.doesNotMatch(error.message, /unknown|retry/i);
+	assert.equal(calls.length, 5);
+	assert.ok(!calls.some(url => url.includes("compareAndSet")));
+	assert.equal(networkCalls(), 0);
 	await runtime.db.deleteFrom("_plugin_storage").where("plugin_id", "=", manifest.id).execute();
 	let p = await send(click(await send(load), "start"));
 	p = await send(submit(await send(click(p, "new")), "create", { name: "Tea", code: "TEA", unit: "kg" }));

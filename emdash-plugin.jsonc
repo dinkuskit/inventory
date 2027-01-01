@@ -18,7 +18,10 @@
 		"imports": { "indexes": [] }
 	},
 	"admin": {
-		"pages": [{ "path": "/inventory", "label": "Inventory", "icon": "package" }]
+		"pages": [{ "path": "/inventory", "label": "Inventory", "icon": "package" }],
+		"settingsSchema": {
+			"mcpApprovalPublicKey": { "type": "string", "label": "Inventory MCP approval public key (Ed25519, base64; leave blank to disable apply)" }
+		}
 	},
 	"release": { "requires": { "env:emdash": "1.8.0" } }
 }
