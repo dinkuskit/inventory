@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { registerHooks } from "node:module";
 import { channel } from "node:diagnostics_channel";
 import { signer } from "../helpers/inventory-approval.mjs";
-import { fresh, skuKey } from "../../src/standalone/tracker.ts";
+import { fresh, skuKey, withinCapacity } from "../../src/standalone/tracker.ts";
 import { readFileSync } from "node:fs";
 import { checkStockDrafts, click, code, load, receipt, site, submit, validate } from "../helpers/tracker.mjs";
 
@@ -199,7 +199,11 @@ test("Registry backend runs offline under the pinned EmDash dispatcher, SQLite s
 	const { publicKey, sign } = await signer();
 	const { OptionsRepository, createSettingsAccess } = await import("emdash/internal/plugins/host");
 	const settings = createSettingsAccess(new OptionsRepository(runtime.db), manifest.id, manifest.admin.settingsSchema);
-	const { proposal } = await invoke(propose, { skuId: 4000, locationId: 3, delta: "-100", note: "Count" }, 4);
+	const correction = { skuId: 4000, locationId: 3, delta: "-100", note: "Count" };
+	const refused = await dispatch({ ...correction, delta: "-101" }, 40, propose);
+	assert.equal(refused.status, 400);
+	assert.match((await refused.json()).error.message, /Stock cannot go below zero/);
+	const { proposal } = await invoke(propose, correction, 4);
 	const input = await sign(proposal);
 	assert.equal((await invoke(apply, input, 1)).error, "Not authorized");
 	await settings.set("mcpApprovalPublicKey", publicKey);
@@ -207,6 +211,24 @@ test("Registry backend runs offline under the pinned EmDash dispatcher, SQLite s
 	assert.equal(committed.receipt.after, "0.125");
 	assert.deepEqual(await invoke(apply, input, 5), committed);
 	assert.equal((await invoke(low, {}, 4)).items[0].skuId, 4000);
+	// A valid near-full snapshot fits, but publishing its pending fact would
+	// consume the handoff reserve. The signed command must stop before CAS.
+	// Widen selected decimal strings by ten bytes each, leaving < 10 bytes.
+	const room = 256 * 1024 - 2048 - Buffer.byteLength(JSON.stringify(full));
+	full.onHand[0].fill("1000000000000.125", 0, Math.floor(room / 10));
+	withinCapacity(full);
+	await runtime.db.updateTable("_plugin_storage").set({ data: JSON.stringify(full) })
+		.where("plugin_id", "=", manifest.id).where("collection", "=", "roots").execute();
+	const signed = await sign((await invoke(propose, correction, 4)).proposal);
+	calls.length = 0;
+	const capacity = await dispatch(signed, 50, apply);
+	assert.equal(capacity.status, 400);
+	const { error } = await capacity.json();
+	assert.match(error.message, /Standalone capacity reached/);
+	assert.doesNotMatch(error.message, /unknown|retry/i);
+	assert.equal(calls.length, 5);
+	assert.ok(!calls.some(url => url.includes("compareAndSet")));
+	assert.equal(networkCalls(), 0);
 	await runtime.db.deleteFrom("_plugin_storage").where("plugin_id", "=", manifest.id).execute();
 	let p = await send(click(await send(load), "start"));
 	p = await send(submit(await send(click(p, "new")), "create", { name: "Tea", code: "TEA", unit: "kg" }));

@@ -38,7 +38,7 @@ test("MCP: strict host roles and inputs; no settings, network or storage on unau
 	}
 	assert.deepEqual(await invoke(apply, {}, editor), denied);
 	for (const [name, input] of [[list, { poolId: "other" }], [show, {}], [low, { threshold: "1e3" }], [propose, { ...draft, actor: "a" }]]) {
-		assert.equal((await invoke(name, input)).ok, false);
+		await assert.rejects(invoke(name, input), /Check the tool fields/);
 	}
 	assert.deepEqual(calls, []);
 });
@@ -60,8 +60,8 @@ test("READ projects only physical stock; logical zero and confirmed zero are dis
 	assert.deepEqual((await invoke(list)).items, rows);
 	assert.deepEqual((await invoke(low)).items, rows.slice(1));
 	assert.deepEqual((await invoke(list, { locationId: 2 })).items, [rows[1]]);
-	assert.equal((await invoke(show, { skuId: 2 })).ok, false);
-	assert.equal((await invoke(list, { locationId: 4 })).ok, false);
+	await assert.rejects(invoke(show, { skuId: 2 }), /active SKU/);
+	await assert.rejects(invoke(list, { locationId: 4 }), /Choose a location/);
 	assert.deepEqual(snapshot(), before);
 	assert.ok(calls.every(c => /\/get/.test(c)));
 });
@@ -95,14 +95,43 @@ test("SUGGEST reuses exact tracker constraints without creating or replacing the
 	assert.equal(result.proposal.revision, t.binding().revision);
 	assert.equal(result.proposal.recorded, true);
 	assert.equal(calls.length, 4);
-	for (const delta of [0, "-0.0", "1e2", "", "0", "-11", "1.0000000001", "999999999999999999"]) {
-		assert.equal((await invoke(propose, { ...draft, delta })).ok, false);
+	for (const delta of [0, "1e2", "", "1.0000000001"]) {
+		await assert.rejects(invoke(propose, { ...draft, delta }), /decimal delta/);
 	}
-	for (const edits of [{ locationId: 2 }, { skuId: 2 }, { note: "" }, { note: "multi\nline" }]) {
-		assert.equal((await invoke(propose, { ...draft, ...edits })).ok, false);
+	for (const note of ["", "multi\nline"]) {
+		await assert.rejects(invoke(propose, { ...draft, note }), /single-line reason/);
 	}
 	assert.ok(calls.every(c => /\/get/.test(c)));
 	assert.deepEqual(snapshot(), before);
+});
+
+test("SUGGEST gives the Editor a specific correction without changing stock", async () => {
+	const { invoke, snapshot } = await setup();
+	const before = snapshot();
+	assert.equal((await invoke(show, { skuId: 1 })).items[0].onHand, "10.25");
+	await assert.rejects(invoke(propose, { ...draft, delta: "-11" }, editor), /Reduce the adjustment. Stock cannot go below zero/);
+	for (const delta of ["0", "-0.0"]) await assert.rejects(invoke(propose, { ...draft, delta }), /cannot be zero/);
+	await assert.rejects(invoke(propose, { ...draft, delta: "999999999999999999" }), /18 whole digits/);
+	await assert.rejects(invoke(propose, { ...draft, locationId: 2 }), /Choose a location/);
+	await assert.rejects(invoke(propose, { ...draft, skuId: 2 }), /active SKU/);
+	assert.deepEqual(snapshot(), before);
+});
+
+test("ADMIN: preflight failures cannot be mistaken for a lost publication acknowledgement", async () => {
+	const { storage, calls, proposeChange, send } = await setup();
+	const input = await sign(await proposeChange());
+	const row = storage.skus.rows.values().next().value;
+	row.value.unit = "g";
+	await assert.rejects(send(input), /Check the SKU unit/);
+	row.value.archived = true;
+	await assert.rejects(send(input), /active SKU/);
+	storage.skus.rows.clear();
+	await assert.rejects(send(input), /check the standalone catalog/);
+	storage.skus.getMany = async () => { throw new Error("private-marker"); };
+	const result = await send(input);
+	assert.match(result.error, /Inventory unavailable/);
+	assert.doesNotMatch(result.error, /private-marker|unknown|retry/i);
+	assert.ok(!calls.some(c => c.endsWith("compareAndSet")));
 });
 
 test("ADMIN verifies signature, actor, lifetime and every field before disclosing expiry or touching the tracker", async () => {
@@ -138,8 +167,8 @@ test("ADMIN concurrent applies and retries resolve to one immutable actor-bound 
 	assert.deepEqual(a, b);
 	assert.deepEqual(Object.keys(a.receipt).sort(), ["after", "before", "committedAt", "seq"]);
 	assert.equal(a.receipt.after, "8.125");
-	assert.equal((await send(await sign({ ...proposal, note: "Different" }))).code, "command_id_conflict");
-	assert.equal((await invoke(apply, await sign(proposal, undefined, undefined, "other"), { ...admin, id: "other" })).code, "stale_version");
+	await assert.rejects(send(await sign({ ...proposal, note: "Different" })), /command_id_conflict/);
+	await assert.rejects(invoke(apply, await sign(proposal, undefined, undefined, "other"), { ...admin, id: "other" }), /stale_version/);
 	const t = await open();
 	await move(t, change("receive", "1"));
 	assert.deepEqual(await send(await sign(proposal)), a);
@@ -158,11 +187,11 @@ for (const point of ["roots", "facts"]) test(`ADMIN: retry seals once after lost
 	const { proposeChange, hooks, calls, send, snapshot, invoke, open } = await setup();
 	const input = await sign(await proposeChange());
 	hooks.after = name => { if (name === point) { delete hooks.after; throw new Error("private-marker"); } };
-	assert.match((await send(input)).error, /same proposal and commandId/);
+	assert.equal((await send(input)).error, "Outcome unknown; retry the same proposal and commandId.");
 	const pending = snapshot();
 	calls.length = 0;
 	assert.equal((await invoke(list)).items[0].onHand, "8.125");
-	assert.equal((await invoke(propose, draft)).ok, false);
+	await assert.rejects(invoke(propose, draft), /finish recording the pending movement/);
 	assert.deepEqual(snapshot(), pending);
 	assert.ok(calls.every(call => /\/get/.test(call)));
 	calls.length = 0;
@@ -175,6 +204,16 @@ for (const point of ["roots", "facts"]) test(`ADMIN: retry seals once after lost
 	assert.equal(recovered.root.factCount, 2);
 });
 
+test("ADMIN: a conflicting movement record requires reconciliation, not another adjustment", async () => {
+	const { proposeChange, storage, send, hooks } = await setup();
+	const input = await sign(await proposeChange());
+	hooks.after = name => { if (name === "facts") { delete hooks.after; throw new Error("lost acknowledgement"); } };
+	assert.equal((await send(input)).error, "Outcome unknown; retry the same proposal and commandId.");
+	const record = [...storage.facts.rows.values()].find(row => row.value.commandId === input.proposal.commandId);
+	record.value.actor = "other";
+	await assert.rejects(send(input), /reconcile the movement log/);
+});
+
 test("ADMIN: concurrent UI change or freeze wins root CAS, with no rebase", async () => {
 	for (const freeze of [false, true]) {
 		const { t, proposeChange, hooks, send, open } = await setup();
@@ -185,7 +224,7 @@ test("ADMIN: concurrent UI change or freeze wins root CAS, with no rebase", asyn
 			if (freeze) await t.freeze(t.binding());
 			else await move(t, change("receive", "1"));
 		};
-		assert.equal((await send(input)).code, "stale_version");
+		await assert.rejects(send(input), /stale_version/);
 		const current = await open();
 		assert.equal(current.root.onHand[0][0], freeze ? "10.25" : "11.25");
 		assert.equal(current.root.factCount, freeze ? 1 : 2);
@@ -196,10 +235,10 @@ test("ADMIN: a restored epoch or catalog-only edit invalidates approval even wit
 	const { t, ctx, proposeChange, send } = await setup();
 	const signed = await sign(await proposeChange());
 	await t.location(t.binding(), 1, "Warehouse");
-	assert.equal((await send(signed)).code, "stale_version");
+	await assert.rejects(send(signed), /stale_version/);
 	const next = await sign(await proposeChange());
 	await restorePart(ctx, t, t.binding(), await exportPart(t, t.binding()));
-	assert.equal((await send(next)).code, "stale_version");
+	await assert.rejects(send(next), /stale_version/);
 });
 
 test("all tools are status-only after freeze and delegation, even with missing mirrors or a surviving fence alone", async () => {

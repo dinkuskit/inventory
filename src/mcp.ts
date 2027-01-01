@@ -9,8 +9,26 @@ import {
 const APPLY = "inventory_apply_adjustment";
 const DENIED = { ok: false, error: "Not authorized" };
 const EXPIRED = { ok: false, error: "Approval expired; review and reapprove." };
-const STALE = { ok: false, code: "stale_version", error: "Inventory changed; review a new proposal." };
-const INVALID = { ok: false, error: "Invalid inventory request" };
+// EmDash 1.8.0 treats a returned object as success. Throw only fixed, public
+// messages for client errors so the private JSON dispatcher emits HTTP 400.
+const rejections: Record<string, string> = {
+	zero_adjustment: "Adjustment cannot be zero. Enter a nonzero delta.",
+	negative_stock: "Reduce the adjustment. Stock cannot go below zero.",
+	stock_overflow: "Reduce the quantity. The resulting stock cannot exceed 18 whole digits.",
+	invalid_quantity: "Use a nonzero decimal delta with up to 18 whole and 9 fractional digits.",
+	invalid_sku: "Choose an active SKU from the stock list.",
+	invalid_unit: "Check the SKU unit and review a new proposal.",
+	invalid_stock_location: "Choose a location from the stock list.",
+	capacity: "Standalone capacity reached. Ask an administrator to plan a Store Worker handoff before recording more stock.",
+	invalid_input: "Check the SKU, location and adjustment details before requesting approval.",
+	pending: "Open Inventory to finish recording the pending movement.",
+	stale: "stale_version: Inventory changed; check the movement log and review a new proposal.",
+	command_id_conflict: "command_id_conflict: Use the original unchanged proposal and commandId.",
+	invalid_preview: "Review a new proposal and obtain approval.",
+	wrong_store: "Open Inventory on the original store.",
+	site_required: "Ask an administrator to check the site URL.",
+	missing_sku: "Ask an administrator to check the standalone catalog before continuing.",
+};
 const PAGE = 20;
 const EDITOR = 40, ADMIN = 50; // EmDash 1.8.0 host role levels
 const page = { locationId: z.optional(positive), offset: z.optional(z.int().check(z.gte(0))) };
@@ -96,7 +114,7 @@ async function authorize(ctx: PluginContext, actor: string, { proposal: p, appro
 type Query = { skuId?: number; locationId?: number; offset?: number; threshold?: string };
 async function inspect(t: Tracker, r: Root, query: Query) {
 	const { offset = 0, threshold } = query;
-	if (query.locationId && !r.locations[query.locationId - 1]) return INVALID;
+	check(!query.locationId || r.locations[query.locationId - 1], "invalid_stock_location");
 	const items = [];
 	let matches = 0;
 	for (const sku of await t.catalog()) {
@@ -112,7 +130,7 @@ async function inspect(t: Tracker, r: Root, query: Query) {
 				locationId: i + 1, location, onHand, recorded: value != null });
 		}
 	}
-	if (query.skuId && !matches) return INVALID;
+	check(!query.skuId || matches, "invalid_sku");
 	return { ok: true, items, nextOffset: null };
 }
 
@@ -122,7 +140,8 @@ function adjustment({ skuId, locationId, delta, note }: z.infer<typeof draft>) {
 async function propose(t: Tracker, r: Root, input: z.infer<typeof draft>) {
 	check(!r.pendingMovement, "pending");
 	const sku = (await t.catalog())[input.skuId - 1];
-	check(sku && !sku.archived && r.locations[input.locationId - 1]);
+	check(sku && !sku.archived, "invalid_sku");
+	check(r.locations[input.locationId - 1], "invalid_stock_location");
 	const value = r.onHand[input.locationId - 1][input.skuId - 1];
 	const change = effect(adjustment(input), value ?? "0");
 	const p = { ...scope(r), revision: t.binding()!.revision, seq: r.factCount + 1, ...input,
@@ -135,7 +154,7 @@ function receipt(f: Fact) {
 }
 async function commit(t: Tracker, r: Root, input: Application, actor: string, ctx: PluginContext) {
 	const p = input.proposal;
-	if (p.commandId !== await commandId(p)) return { ok: false, code: "command_id_conflict" };
+	check(p.commandId === await commandId(p), "command_id_conflict");
 	try {
 		const prior = await t.replay(p, p.commandId, actor);
 		if (prior) return receipt(prior);
@@ -150,7 +169,8 @@ async function commit(t: Tracker, r: Root, input: Application, actor: string, ct
 		// Observe its fact once; never retry the mutation on a newer root.
 		const latest = await openTracker(ctx, "snapshot");
 		const winner = await latest.replay(p, p.commandId, actor);
-		return winner ? receipt(winner) : STALE;
+		check(winner, "stale");
+		return receipt(winner);
 	}
 }
 
@@ -161,13 +181,20 @@ export function inventoryRoutes(): NonNullable<SandboxedPlugin["routes"]> {
 			if (typeof user?.id !== "string" || !user.id.trim() || user.id.length > 200 ||
 				(user.role !== ADMIN && (admin || user.role !== EDITOR))) return DENIED;
 			const parsed = schema.safeParse(input);
-			if (!parsed.success) return admin ? DENIED : INVALID;
+			if (!parsed.success) {
+				if (admin) return DENIED;
+				const field = parsed.error.issues[0]?.path[0];
+				if (field === "delta") throw new Error(rejections.invalid_quantity);
+				if (field === "note") throw new Error("Provide a trimmed, single-line reason of 1–100 characters.");
+				throw new Error("Check the tool fields. Use positive IDs, a nonnegative offset and a nonnegative decimal threshold.");
+			}
 			if (admin) {
 				const denied = await admin(ctx, user.id, parsed.data);
 				if (denied) return denied;
 			}
+			let t: Tracker | undefined;
 			try {
-				const t = await openTracker(ctx, admin ? "approved" : "snapshot");
+				t = await openTracker(ctx, admin ? "approved" : "snapshot");
 				const r = t.root;
 				if (!r || r.authorityMode !== "standalone") return { ok: false, status: r?.authorityMode ?? (t.fenced ? "fenced" : "not_started") };
 				return await run(t, r, parsed.data, user.id, ctx);
@@ -175,11 +202,18 @@ export function inventoryRoutes(): NonNullable<SandboxedPlugin["routes"]> {
 				if (err instanceof TrackerError) {
 					if (err.code === "approval_expired") return EXPIRED;
 					if (err.code === "fenced") return { ok: false, status: "fenced" };
-					if (err.code === "pending") return { ok: false, error: "Open Inventory to finish recording the pending movement." };
-					if (err.code === "stale") return STALE;
-					if (!admin) return INVALID;
+					if (err.code === "stale") throw new Error(rejections.stale);
+					if (["missing_fact", "corrupt_pending", "fact_conflict"].includes(err.code)) {
+						throw new Error("Movement record inconsistent. Stop and ask an administrator to reconcile the movement log.");
+					}
+					if (!t?.publicationStarted) {
+						const reason = err.reason ?? err.code;
+						if (Object.hasOwn(rejections, reason)) throw new Error(rejections[reason]);
+					}
 				}
-				return { ok: false, error: admin ? "Outcome unknown; retry the same proposal and commandId." : "Inventory unavailable." };
+				return { ok: false, error: t?.publicationStarted
+					? "Outcome unknown; retry the same proposal and commandId."
+					: "Inventory unavailable. Ask an administrator to check the tracker and movement log." };
 			}
 		};
 		return { permission: admin ? "plugins:manage" as const : "plugins:read" as const, methods: ["POST" as const], handler };

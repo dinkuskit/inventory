@@ -4,7 +4,8 @@ import { addExactDecimal, compareExactDecimal } from "../../service/src/domain/e
 
 export class TrackerError extends Error {
 	readonly code: string;
-	constructor(code: string) { super(code); this.code = code; }
+	readonly reason?: string;
+	constructor(code: string, reason?: string) { super(code); this.code = code; this.reason = reason; }
 }
 export function check(condition: unknown, code = "invalid_input"): asserts condition {
 	if (!condition) throw new TrackerError(code);
@@ -63,7 +64,7 @@ function calculate(m: z.infer<typeof movement>, before: string) {
 }
 export function effect(input: unknown, before: string) {
 	const result = calculate(movement.parse(input), before);
-	check(typeof result !== "string", "invalid_quantity");
+	if (typeof result === "string") throw new TrackerError("invalid_quantity", result);
 	return result;
 }
 export function withinCapacity(r: Root) {
@@ -85,6 +86,7 @@ export async function openTracker(ctx: PluginContext, mode: "interactive" | "sna
 	const row = await roots.getVersioned(ROOT);
 	let root = row?.value as Root | undefined;
 	let revision = row?.revision ?? null;
+	let publicationStarted = false;
 	const stored = await fences.get(ROOT);
 	const marker = await ctx.kv.get(MARKER);
 	const fence = stored ?? marker;
@@ -94,6 +96,7 @@ export async function openTracker(ctx: PluginContext, mode: "interactive" | "sna
 	async function publish(next: Root) {
 		check(mode !== "snapshot");
 		withinCapacity(next);
+		publicationStarted = true;
 		const result = await roots.compareAndSet(ROOT, revision, next);
 		check(result.applied, "stale");
 		revision = result.revision;
@@ -213,7 +216,11 @@ export async function openTracker(ctx: PluginContext, mode: "interactive" | "sna
 		const pending = current.pendingMovement?.seq === number ? current.pendingMovement : null;
 		const original = pending ?? (await history(number, 1))[0];
 		check(original.commandId === key && original.actor === actor && sameScope(current, original), "stale");
-		if (pending && mode === "approved") await drain(current);
+		if (pending && mode === "approved") {
+			// This exact command already crossed the root CAS in a prior invocation.
+			publicationStarted = true;
+			await drain(current);
+		}
 		return original;
 	}
 	async function confirm(b: Binding, key: string, actor: string) {
@@ -229,9 +236,11 @@ export async function openTracker(ctx: PluginContext, mode: "interactive" | "sna
 		check(mode === "approved");
 		const r = writable(b);
 		const m = movement.parse(input);
-		check(m.kind === "adjust" && r.locations[m.location - 1]);
+		check(m.kind === "adjust");
+		check(r.locations[m.location - 1], "invalid_stock_location");
 		const sku = (await catalog())[m.sku - 1];
-		check(sku && !sku.archived && sku.unit === unit, "invalid_sku");
+		check(sku && !sku.archived, "invalid_sku");
+		check(sku.unit === unit, "invalid_unit");
 		check(Date.now() < expiresAt, "approval_expired");
 		return commit(r, key, actor, m);
 	}
@@ -272,7 +281,8 @@ export async function openTracker(ctx: PluginContext, mode: "interactive" | "sna
 		check(fence == null && (!root || (root.authorityMode === "standalone" && root.datasetId === next.datasetId && next.epoch > root.epoch)), "fenced");
 		await publish(next);
 	}
-	return { storeId, get root() { return root; }, fenced: fence != null, binding, match, install, catalog, history,
+	return { storeId, get root() { return root; }, get publicationStarted() { return publicationStarted; },
+		fenced: fence != null, binding, match, install, catalog, history,
 		saveSku, location, preview, confirm, replay, approvedAdjustment, freeze, delegate };
 }
 export type Tracker = Awaited<ReturnType<typeof openTracker>>;
