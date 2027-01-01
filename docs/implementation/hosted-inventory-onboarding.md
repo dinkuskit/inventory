@@ -1,4 +1,7 @@
-# Hosted Inventory onboarding
+# Hosted Inventory onboarding (historical client)
+
+The service remains separate. The [current Registry build](../standalone.md)
+does not connect to it or read existing session settings.
 
 The account control plane records site connections and Inventory operation
 identities. Stock remains authoritative in the existing SQLite-backed

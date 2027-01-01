@@ -4,15 +4,21 @@
 	"license": "MIT",
 	"publisher": "did:plc:ekk4pjmkh3k3ql2kfoex3qt4",
 	"name": "DinkusKit Inventory",
-	"description": "Connect and administer your DinkusKit Inventory operation inside EmDash.",
+	"description": "Track standalone inventory, exact counts and movement history inside EmDash.",
 	"author": { "name": "DinkusKit" },
 	"security": { "url": "https://github.com/dinkuskit/inventory/security/advisories" },
 	"repo": "https://github.com/dinkuskit/inventory",
-	"capabilities": ["network:request"],
-	"allowedHosts": ["dinkuskit.com", "inventory.dinkuskit.com"],
+	"capabilities": [],
+	"allowedHosts": [],
+	"storage": {
+		"roots": { "indexes": [] },
+		"skus": { "indexes": [] },
+		"facts": { "indexes": [] },
+		"fences": { "indexes": [] },
+		"imports": { "indexes": [] }
+	},
 	"admin": {
-		"pages": [{ "path": "/inventory", "label": "Inventory", "icon": "package" }],
-		"settingsSchema": { "connectionSession": { "type": "secret", "label": "Inventory session (managed automatically)" } }
+		"pages": [{ "path": "/inventory", "label": "Inventory", "icon": "package" }]
 	},
 	"release": { "requires": { "env:emdash": "1.8.0" } }
 }

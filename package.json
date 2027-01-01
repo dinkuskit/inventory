@@ -1,7 +1,7 @@
 {
   "name": "@dinkuskit/inventory",
   "version": "0.1.1",
-  "description": "Connect and administer DinkusKit Inventory inside EmDash, with the dinkus-inventory CLI",
+  "description": "Standalone stock tracking inside EmDash and the dinkus-inventory CLI",
   "type": "module",
   "bin": {
     "dinkus-inventory": "./bin/dinkus-inventory.mjs"
@@ -77,7 +77,7 @@
     "test:service": "npm --prefix service run test",
     "test:cloudflare": "npm --prefix service run test:cloudflare",
     "test:hosted": "npm --prefix service run test:hosted",
-    "test:handoff": "npm --prefix service run test:handoff",
+    "test:handoff": "cd service && node node_modules/vitest/vitest.mjs run --config ../vitest.hosted-client.config.ts",
     "typecheck:cloudflare": "npm --prefix service run typecheck",
     "bundle:plugin": "emdash-plugin bundle",
     "changeset": "changeset",

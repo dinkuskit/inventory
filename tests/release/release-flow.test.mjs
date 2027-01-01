@@ -356,10 +356,11 @@ test("release inventory follows the manifest publisher and all PDS pages, includ
   }
 });
 
-test("Inventory declares the DinkusKit publisher and only the two plugin hosts", async () => {
-  const { publisher, allowedHosts } = JSON.parse(await readFile(join(repositoryRoot, "emdash-plugin.jsonc"), "utf8"));
+test("Inventory declares the DinkusKit publisher and no network access", async () => {
+  const { publisher, allowedHosts, capabilities } = JSON.parse(await readFile(join(repositoryRoot, "emdash-plugin.jsonc"), "utf8"));
   assert.equal(publisher, "did:plc:ekk4pjmkh3k3ql2kfoex3qt4");
-  assert.deepEqual(allowedHosts, ["dinkuskit.com", "inventory.dinkuskit.com"]);
+  assert.deepEqual(allowedHosts, []);
+  assert.deepEqual(capabilities, []);
 });
 
 test("changeset parsing remains available before dependencies are installed", async () => {
