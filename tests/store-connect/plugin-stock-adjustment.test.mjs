@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { change, fixture, move, waitAt } from "../helpers/tracker.mjs";
+import { change, checkStockDrafts, click, fixture, load, move, sku, submit, waitAt } from "../helpers/tracker.mjs";
 import { exportPart } from "../../src/standalone/backup.ts";
 
 test("paused balance writer loses to freeze at root CAS; export has no uncommitted effect", async () => {
@@ -63,11 +63,56 @@ test("preview is exact, actor-bound and expires without touching balances", asyn
 	}
 });
 
+test("refused previews retain the selected SKU and editable fields; only the corrected receipt commits", async () => {
+	const f = fixture(), t = await f.setup();
+	await t.saveSku(t.binding(), sku(2));
+	await t.location(t.binding(), 2, "Shelf");
+	const detail = await f.invoke(click(await f.invoke(load), "item", 1));
+	const corrected = await checkStockDrafts(f.invoke, detail);
+	assert.equal(f.ctx.kv.rows.size, 0, "no preview intent on refusal");
+	const result = await f.invoke(click(await f.invoke(corrected), "confirm"));
+	assert.match(JSON.stringify(result), /SKU-2 · Item 2 — Main: 0 kg · Shelf: 1.25 kg/);
+	assert.equal((await f.open()).root.factCount, 1);
+});
+
+test("preview guidance covers missing inputs, invalid selections, precision and balance limits", async () => {
+	const f = fixture(), t = await f.setup();
+	await move(t, change("count", "999999999999999999"));
+	const detail = await f.invoke(click(await f.invoke(load), "item"));
+	const draft = { location: "1", kind: "receive", quantity: "1", note: "delivery" };
+	for (const [edits, message] of [
+		[{ note: undefined }, /reason/], [{ note: "x".repeat(101) }, /100 characters/],
+		[{ quantity: undefined }, /decimal quantity/], [{ quantity: "1e2" }, /decimal quantity/],
+		[{ quantity: "1.0000000001" }, /decimal quantity/], [{ quantity: "0" }, /greater than zero/],
+		[{ kind: "count", quantity: "-1" }, /zero or more/], [{}, /18 whole digits/],
+		[{ location: "1e0" }, /location/], [{ kind: "move" }, /operation/],
+	]) {
+		const input = submit(detail, "preview", { ...draft, ...edits });
+		const result = await f.invoke(JSON.parse(JSON.stringify(input)));
+		assert.match(result.blocks.find(b => b.type === "banner").description, message);
+		assert.equal(submit(result, "preview", {}).block_id, input.block_id);
+	}
+	const badSku = submit(detail, "preview", draft);
+	badSku.block_id = JSON.stringify({ ...JSON.parse(badSku.block_id), id: 2 });
+	assert.match(JSON.stringify(await f.invoke(badSku)), /select an active SKU/);
+});
+
+test("a lost commit acknowledgement still directs the clerk to the log, not a new draft", async () => {
+	const f = fixture();
+	await f.setup();
+	const detail = await f.invoke(click(await f.invoke(load), "item"));
+	const preview = await f.invoke(submit(detail, "preview", { location: "1", kind: "receive", quantity: "1", note: "delivery" }));
+	f.hooks.after = (name, value) => { if (name === "roots" && value.pendingMovement) throw Error("lost acknowledgement"); };
+	const result = await f.invoke(click(preview, "confirm"));
+	assert.match(JSON.stringify(result), /unknown_outcome.*movement log/);
+	assert.ok(!result.blocks.some(b => b.type === "form"));
+	assert.equal((await f.open()).root.factCount, 1);
+});
+
 test("log reads only the requested page, newest first", async () => {
 	const f = fixture();
 	const admin = await f.setup();
 	for (let i = 0; i < 22; i++) await move(admin, change("receive", "0.5"));
-	const { click, load } = await import("../helpers/tracker.mjs");
 	const first = await f.invoke(click(await f.invoke(load), "log"));
 	assert.match(first.blocks[3].text, /^#22 /);
 	assert.equal(first.blocks.filter(b => b.text?.startsWith("#")).length, 20);

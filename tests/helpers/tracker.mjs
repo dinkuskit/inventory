@@ -66,6 +66,28 @@ export function submit(page, action_id, values, index = 0) {
 	assert.ok(form, `Missing ${action_id} on ${JSON.stringify(page).slice(0, 700)}`);
 	return { type: "form_submit", action_id, block_id: form.block_id, values };
 }
+// Run the same Block Kit interaction against the route and the extracted workerd bundle.
+export async function checkStockDrafts(send, detail) {
+	const form = p => p.blocks.find(b => b.submit?.action_id === "preview");
+	const draft = { location: "2", kind: "adjust", quantity: " 1.25 ", note: " Shipment 42 " };
+	async function refuse(edits, guidance) {
+		const values = { ...draft, ...edits };
+		const refused = await send(submit(detail, "preview", values));
+		assert.match(refused.blocks.find(b => b.type === "banner" && b.variant === "alert").description, guidance);
+		assert.equal(form(refused).block_id, form(detail).block_id, "same SKU and revision");
+		assert.equal(form(refused).fields.find(f => f.action_id === "quantity").label, "Quantity (kg)");
+		assert.ok(!refused.blocks.some(b => b.elements?.some(e => e.action_id === "confirm")));
+		const fields = Object.fromEntries(form(refused).fields.map(f => [f.action_id, f.initial_value]));
+		assert.deepEqual(fields, values);
+		return { refused, fields };
+	}
+	for (const kind of ["adjust", "receive", "count"]) await refuse({ kind, note: "" }, /Enter a reason/);
+	await refuse({ note: "   " }, /Enter a reason/);
+	for (const quantity of ["0", "-0.000"]) await refuse({ quantity }, /Adjustment cannot be zero/);
+	await refuse({ quantity: "-1" }, /below zero/);
+	const { refused, fields } = await refuse({ kind: "receive", quantity: "1.25 kg" }, /decimal quantity/);
+	return submit(refused, "preview", { ...fields, quantity: "1.25" });
+}
 export const code = page => JSON.parse(page.blocks.find(b => b.type === "code").code);
 export async function waitAt(f, condition, run) {
 	const paused = Promise.withResolvers(), resume = Promise.withResolvers();

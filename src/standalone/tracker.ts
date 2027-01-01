@@ -18,7 +18,7 @@ export type Sku = z.infer<typeof skuSchema>;
 export const locationSchema = z.array(label).check(z.minLength(1), z.maxLength(3),
 	z.refine(names => new Set(names.map(n => n.toLowerCase())).size === names.length));
 export const decimal = z.string().check(z.regex(/^(0|[1-9]\d{0,17})(\.\d{1,9})?$/));
-const movement = z.strictObject({ sku: positive, location: positive, kind: z.enum(["count", "adjust", "receive"]),
+export const movement = z.strictObject({ sku: positive, location: positive, kind: z.enum(["count", "adjust", "receive"]),
 	quantity: z.string().check(z.regex(/^-?(0|[1-9]\d{0,17})(\.\d{1,9})?$/)), note: label });
 export const factSchema = z.strictObject({ ...identity, ...movement.shape, seq: positive, commandId: z.string().check(z.maxLength(120)),
 	actor: z.string().check(z.minLength(1), z.maxLength(200)), at: z.iso.datetime(), before: decimal, after: decimal });
@@ -51,13 +51,20 @@ export function validCommand(f: Fact) {
 }
 function previewSlot(r: Root, actor: string) { return `state:preview:${r.datasetId}:${r.epoch}:${actor}`; }
 export function skuVersion(r: Root) { return `${r.epoch}.${crypto.randomUUID().replaceAll("-", "").slice(0, 20)}`; }
-export function effect(input: unknown, before: string) {
-	const m = movement.parse(input);
+function calculate(m: z.infer<typeof movement>, before: string) {
 	const q = compareExactDecimal(m.quantity, "0");
-	check(m.kind === "count" ? q >= 0 : m.kind === "receive" ? q > 0 : q !== 0, "invalid_quantity");
+	if (m.kind === "adjust" && q === 0) return "zero_adjustment";
+	if (m.kind === "receive" && q <= 0) return "nonpositive_receipt";
+	if (m.kind === "count" && q < 0) return "negative_count";
 	const after = addExactDecimal(m.kind === "count" ? "0" : before, m.quantity);
-	check(decimal.safeParse(after).success, "invalid_quantity");
+	if (after.startsWith("-")) return "negative_stock";
+	if (!decimal.safeParse(after).success) return "stock_overflow";
 	return { ...m, before, after };
+}
+export function effect(input: unknown, before: string) {
+	const result = calculate(movement.parse(input), before);
+	check(typeof result !== "string", "invalid_quantity");
+	return result;
 }
 export function withinCapacity(r: Root) {
 	// Leave space for the one-way transition even when the catalog is full.
@@ -178,8 +185,10 @@ export async function openTracker(ctx: PluginContext) {
 		const r = writable(b);
 		const m = movement.parse(input);
 		const sku = (await catalog())[m.sku - 1];
-		check(sku && !sku.archived && r.locations[m.location - 1]);
-		const change = effect(m, r.onHand[m.location - 1][m.sku - 1] ?? "0");
+		check(sku && !sku.archived, "invalid_sku");
+		check(r.locations[m.location - 1], "invalid_stock_location");
+		const change = calculate(m, r.onHand[m.location - 1][m.sku - 1] ?? "0");
+		if (typeof change === "string") throw new TrackerError(change);
 		const key = `${r.datasetId}:${r.epoch}:${r.factCount + 1}:${crypto.randomUUID()}`;
 		const slot = previewSlot(r, actor);
 		const prior = await ctx.kv.getVersioned(slot);

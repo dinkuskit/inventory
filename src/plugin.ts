@@ -3,7 +3,7 @@ import type { PluginContext } from "emdash";
 import type { Block, BlockResponse } from "@emdash-cms/blocks/server";
 import * as z from "zod/mini";
 import { compareExactDecimal } from "../service/src/domain/exact-decimal.ts";
-import { check, decimal, fresh, openTracker, positive, TrackerError, units, type Binding, type Root,
+import { check, decimal, fresh, movement, openTracker, positive, TrackerError, units, type Binding, type Root,
 	type Sku, type Tracker } from "./standalone/tracker.ts";
 import { exportPart, restorePart } from "./standalone/backup.ts";
 
@@ -67,15 +67,58 @@ function list(r: Root, catalog: Sku[], state: Cursor): BlockResponse {
 	}
 	return page(...blocks, ...pager("list", state, rows.length));
 }
+function stockForm(r: Root, state: Cursor, unit?: string, draft?: Record<string, string>) {
+	function choice(field: string, label: string, options: { label: string; value: string }[]) {
+		const value = draft?.[field];
+		// Never silently substitute Main or an exact count for a refused selection.
+		if (draft && !options.some(o => o.value === value)) options.unshift({ label: `Choose ${label}`, value: value || "unset" });
+		return select(field, label, options, value || options[0].value);
+	}
+	return form("preview", "Preview stock change", state,
+		choice("location", "Location", r.locations.map((label, i) => ({ label, value: String(i + 1) }))),
+		choice("kind", "Operation", [{ label: "Opening balance / exact count", value: "count" },
+			{ label: "Adjust by signed delta", value: "adjust" }, { label: "Receive stock", value: "receive" }]),
+		text("quantity", unit ? `Quantity (${unit})` : "Quantity", draft?.quantity),
+		text("note", "Reason or receiving reference (required)", draft?.note));
+}
 function item(r: Root, s: Sku, b: Binding) {
 	const state = { b, id: s.id };
-	return page(info(stock(r, s)), form("preview", "Preview stock change", state,
-		select("location", "Location", r.locations.map((label, i) => ({ label, value: String(i + 1) }))),
-		select("kind", "Operation", [{ label: "Opening balance / exact count", value: "count" },
-			{ label: "Adjust by signed delta", value: "adjust" }, { label: "Receive stock", value: "receive" }]),
-		text("quantity", `Quantity (${s.unit})`), text("note", "Reason or receiving reference (required)")),
+	return page(info(stock(r, s)), stockForm(r, state, s.unit),
 		form("rename", "Save SKU", state, text("code", "SKU", s.code), text("name", "Name", s.name)),
 		actions(button("archive", "Archive empty SKU", state)), home());
+}
+const previewErrors: Record<string, string> = {
+	invalid_sku: "This SKU is unavailable. Return to Inventory and select an active SKU.",
+	invalid_stock_location: "Choose a location for this stock movement.",
+	zero_adjustment: "Adjustment cannot be zero.",
+	nonpositive_receipt: "Enter a quantity greater than zero to receive stock.",
+	negative_count: "Enter a count of zero or more.",
+	negative_stock: "Reduce the adjustment. Stock cannot go below zero.",
+	stock_overflow: "Reduce the quantity. The resulting stock cannot exceed 18 whole digits.",
+};
+async function preview(t: Tracker, r: Root, b: Binding, id: number, v: Record<string, string>, actor: string) {
+	const refuse = async (description: string) => {
+		const s = (await t.catalog())[id - 1];
+		return page({ type: "banner", variant: "alert", title: "Check stock change", description },
+			...(s ? [info(stock(r, s))] : []), stockForm(r, { b, id: id || undefined }, s?.unit, v), home());
+	};
+	const location = r.locations.findIndex((_, i) => String(i + 1) === v.location) + 1;
+	if (!id || id > r.skuRefs.length) return refuse(previewErrors.invalid_sku);
+	if (!location) return refuse(previewErrors.invalid_stock_location);
+	if (!movement.shape.kind.safeParse(v.kind).success) return refuse("Choose a stock operation.");
+	const note = v.note?.trim();
+	if (!note) return refuse("Enter a reason for this stock movement.");
+	if (!movement.shape.note.safeParse(note).success) return refuse("Enter a single-line reason of at most 100 characters without control characters.");
+	const quantity = v.quantity?.trim();
+	if (!movement.shape.quantity.safeParse(quantity).success) return refuse("Enter a decimal quantity in the SKU's unit, without a unit suffix (up to 18 whole and 9 fractional digits).");
+	try {
+		const { key, sku, change: m } = await t.preview(b, { sku: id, location, kind: v.kind, quantity, note }, actor);
+		return page(info(`${sku.code} at ${r.locations[m.location - 1]} · ${m.kind} ${m.quantity} ${sku.unit} · ${m.before} → ${m.after} · ${m.note}`),
+			actions(button("confirm", "Confirm stock change", { b, key })), home());
+	} catch (err) {
+		if (err instanceof TrackerError && previewErrors[err.code]) return refuse(previewErrors[err.code]);
+		throw err;
+	}
 }
 async function history(t: Tracker, r: Root, state: Cursor) {
 	const n = state.page ?? 1;
@@ -154,11 +197,7 @@ async function handle(ctx: PluginContext, actor: string, input: unknown): Promis
 		case "locations": return page(...r.locations.map((name, i) => form("location", "Rename location", { b, id: i + 1 }, text("name", `Location ${i + 1}`, name))),
 			...(r.locations.length < 3 ? [form("location", "Add location", { b, id: r.locations.length + 1 }, text("name", "New location"))] : []), home());
 		case "location": await t.location(b, id, v.name.trim()); break;
-		case "preview": {
-			const { key, sku, change: m } = await t.preview(b, { sku: id, location: Number(v.location), kind: v.kind, quantity: v.quantity.trim(), note: v.note.trim() }, actor);
-			return page(info(`${sku.code} at ${r.locations[m.location - 1]} · ${m.kind} ${m.quantity} ${sku.unit} · ${m.before} → ${m.after} · ${m.note}`),
-				actions(button("confirm", "Confirm stock change", { b, key })), home());
-		}
+		case "preview": return preview(t, r, b, id, v, actor);
 		case "filter": return list(r, await t.catalog(), cursor.parse({ b, search: v.search?.trim(), low: v.low?.trim() || undefined }));
 		case "log": return history(t, r, state);
 		case "backup": return page(info("Site exports omit plugin storage. Keep a separate JSON backup. Restore never overwrites newer changes."),

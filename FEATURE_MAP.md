@@ -34,7 +34,7 @@ behavior-preserving migration cycles are confirmed.
 - Exact `emdash@1.8.0` is the development scaffold pin with a lockfile. The
   kernel does not import EmDash; this is not a plugin runtime or
   minimum-compatible-version claim.
-- Prior scaffold install proof: `proof/emdash-0.41.0-pin-20260926/`. The current workerd proof runs the extracted backend in `tests/store-connect/plugin-site-identity.test.mjs`.
+- Prior scaffold install proof: `proof/emdash-0.41.0-pin-20260926/`. `tests/store-connect/plugin-site-identity.test.mjs` runs the extracted backend in workerd on a clean store and an installed v0.1.1 fixture. Standalone tracking starts separately; the encrypted session and hosted intents remain untouched. The workerd and route tests both check that refused stock previews stay editable (#89).
 
 ## Shared kernel and adapter ownership
 

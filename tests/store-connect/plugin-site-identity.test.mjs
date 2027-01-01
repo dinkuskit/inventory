@@ -5,9 +5,9 @@ import { registerHooks } from "node:module";
 import { channel } from "node:diagnostics_channel";
 import { fresh, skuKey } from "../../src/standalone/tracker.ts";
 import { readFileSync } from "node:fs";
-import { click, code, load, receipt, site, submit, validate } from "../helpers/tracker.mjs";
+import { checkStockDrafts, click, code, load, receipt, site, submit, validate } from "../helpers/tracker.mjs";
 
-test("Registry backend runs offline under the pinned EmDash dispatcher, SQLite storage and workerd", async t => {
+async function sandbox(t, installed = false) {
 	// Supply Astro's virtual environment, not a mock plugin API or storage bridge.
 	const hooks = registerHooks({
 		resolve(specifier, context, next) {
@@ -36,11 +36,21 @@ test("Registry backend runs offline under the pinned EmDash dispatcher, SQLite s
 	assert.deepEqual(manifest.allowedHosts, []);
 	assert.ok(Buffer.byteLength(backend) < 122880);
 	assert.doesNotMatch(backend + JSON.stringify(manifest), /dinkuskit\.com|network:request|connectionSession|@cloudflare\/kumo|react/i);
-	let runner;
-	const runtime = await EmDashRuntime.create({ config: { database: sqlite({ url: ":memory:" }) }, plugins: [], createDialect,
-		createStorage: null, sandboxEnabled: true, siteInfo: { name: "Test store", url: site, locale: "en" },
-		sandboxedPluginEntries: [{ ...manifest, options: {}, code: backend, adminPages: manifest.admin.pages }],
-		createSandboxRunner: opts => (runner = new WorkerdSandboxRunner(opts)) });
+	let runner, networkCalls = 0;
+	const registry = { registry: "https://registry.invalid", storage: { entrypoint: "local-bundle", config: {} } };
+	// EmDash caches even in-memory databases by adapter entrypoint across runtime shutdowns.
+	const database = sqlite({ url: ":memory:" });
+	database.entrypoint += installed ? "#upgrade" : "#clean";
+	const runtime = await EmDashRuntime.create({ config: { database, ...(installed ? registry : {}) }, plugins: [], createDialect,
+		createStorage: () => ({ async download(key) {
+			const prefix = `registry/${manifest.id}/${manifest.version}/`;
+			if (key !== prefix + "manifest.json" && key !== prefix + "backend.js") throw Error("No such bundle file");
+			return { body: new Response(await artifact(key.slice(prefix.length))).body };
+		} }), sandboxEnabled: true, siteInfo: { name: "Test store", url: site, locale: "en" },
+		sandboxedPluginEntries: installed ? [] : [{ ...manifest, options: {}, code: backend, adminPages: manifest.admin.pages }],
+		createSandboxRunner: opts => (runner = new WorkerdSandboxRunner({ ...opts,
+			httpFetch: async () => { networkCalls++; throw Error("Unexpected network request"); },
+		})) });
 	t.after(async () => { await runtime.shutdown(); await runner.terminateAll(); await runtime.db.destroy(); });
 	assert.ok(runner.isAvailable());
 	async function dispatch(input, role = 50) {
@@ -50,9 +60,16 @@ test("Registry backend runs offline under the pinned EmDash dispatcher, SQLite s
 				headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" }, body: JSON.stringify(input) }) });
 	}
 	const bridge = channel("http.server.request.start");
-	const calls = [];
+	const calls = [], operations = [], kvKeys = [];
 	function count({ request }) {
-		if (/\/(storage|kv)\//.test(request.url)) calls.push(request.url);
+		const url = request.url;
+		if (/\/(storage|kv)\//.test(url)) calls.push(url);
+		operations.push(url);
+		if (url.includes("/kv/")) {
+			let body = "";
+			request.on("data", chunk => { body += chunk; });
+			request.on("end", () => kvKeys.push(JSON.parse(body).key));
+		}
 	}
 	bridge.subscribe(count);
 	t.after(() => bridge.unsubscribe(count));
@@ -64,6 +81,75 @@ test("Registry backend runs offline under the pinned EmDash dispatcher, SQLite s
 		assert.ok(calls.length >= 3 && calls.length <= 24, `Bridge calls: ${calls.length}`);
 		return validate(body.data ?? body);
 	}
+	return { runtime, manifest, dispatch, send, calls, operations, kvKeys, networkCalls: () => networkCalls };
+}
+
+test("installed v0.1.1 → standalone Registry: encrypted session and hosted intents stay untouched in workerd", async t => {
+	const { runtime, manifest, send, operations, kvKeys, networkCalls } = await sandbox(t, true);
+	const { OptionsRepository, createSettingsAccess, createKVAccess } = await import("emdash/internal/plugins/host");
+	const db = runtime.db;
+	const id = "dinkus-inventory";
+	assert.equal(manifest.id, id);
+	assert.ok(manifest.admin.pages.some(p => p.path === load.page));
+	await db.insertInto("_plugin_state").values({ plugin_id: id, version: "0.1.1", status: "active", source: "registry",
+		registry_slug: id, registry_publisher_did: "did:plc:ekk4pjmkh3k3ql2kfoex3qt4" }).execute();
+	// Use v0.1.1's secret declaration and write through EmDash itself, not a plaintext SQL fixture.
+	const options = new OptionsRepository(db);
+	const settings = createSettingsAccess(options, id, {
+		connectionSession: { type: "secret", label: "Inventory session (managed automatically)" },
+	}, [{ kid: "1234abcd", key: crypto.getRandomValues(new Uint8Array(32)) }]);
+	const session = JSON.stringify({ phase: "token", protocolVersion: 2, token: "synthetic-legacy-session",
+		siteId: "legacy-store", expiresAt: Date.now() + 3600000 });
+	await settings.set("connectionSession", session);
+	const kv = createKVAccess(options, id, settings);
+	const command = () => ({ initiatingAdminId: "admin", commandId: crypto.randomUUID() });
+	const intents = {
+		"state:connection-intent": { type: "create", requestId: crypto.randomUUID(), locationName: "Legacy depot" },
+		"state:stock-adjustment-intent": { ...command(), status: "committed", receipt: { receiptId: crypto.randomUUID(), committedAt: new Date().toISOString() } },
+		"state:opening-balance-intent": { ...command(), status: "rejected", code: "history_exists" },
+		"state:sku-registration-intent": { ...command(), status: "pending", sku: "LEGACY", displayNameIfNew: "Legacy item", unit: "kg" },
+		"state:location-move-intent": { ...command(), status: "rejected", code: "insufficient_stock" },
+	};
+	for (const [key, value] of Object.entries(intents)) await kv.set(key, value);
+	const names = ["settings:connectionSession", ...Object.keys(intents)].map(key => `plugin:${id}:${key}`);
+	const snapshot = () => db.selectFrom("options").selectAll().where("name", "in", names).orderBy("name").execute();
+	const before = await snapshot();
+	assert.equal(before.length, 6);
+	assert.equal(JSON.parse(before.find(row => row.name === names[0]).value).$emdash, "plugin-setting");
+	assert.doesNotMatch(JSON.stringify(before), /synthetic-legacy-session/);
+	assert.equal(await settings.get("connectionSession"), session);
+
+	// Load the extracted candidate via the installed Registry path, not a configured plugin entry.
+	// The changeset bumps the version at release; this proves data compatibility, not update discovery.
+	await db.updateTable("_plugin_state").set({ version: manifest.version }).where("plugin_id", "=", id).execute();
+	await options.set("emdash:plugins:generation", 1);
+	await runtime.syncRegistryPlugins();
+	const first = await send(load);
+	assert.ok(!first.blocks.some(b => b.type === "banner"));
+	let p = await send(click(first, "start"));
+	p = await send(submit(await send(click(p, "new")), "create", { code: "TEA", name: "Tea", unit: "kg" }));
+	p = await send(submit(await send(click(p, "locations")), "location", { name: "Shelf" }, 1));
+	const corrected = await checkStockDrafts(send, await send(click(p, "item")));
+	p = await send(click(await send(corrected), "confirm"));
+	assert.match(JSON.stringify(p), /Shelf: 1.25 kg/);
+	const adjust = submit(await send(click(p, "item")), "preview", { location: "2", kind: "adjust", quantity: "-0.25", note: "Damaged" });
+	p = await send(click(await send(adjust), "confirm"));
+	const backup = code(await send(click(await send(click(p, "backup")), "export")));
+	assert.equal(backup.kind, "backup");
+	assert.deepEqual(backup.skus.map(s => s.code), ["TEA"]);
+	assert.deepEqual(backup.facts.map(f => [f.kind, f.after]), [["receive", "1.25"], ["adjust", "1"]]);
+	assert.doesNotMatch(JSON.stringify(backup), /connectionSession|legacy|intent/i);
+	assert.deepEqual(await snapshot(), before, "including ciphertext and revisions");
+	assert.equal(networkCalls(), 0);
+	for (const op of operations) assert.match(op, /^\/(storage|kv)\//, "no settings or HTTP bridge access");
+	assert.equal(kvKeys.length, operations.filter(op => op.startsWith("/kv/")).length);
+	assert.ok(kvKeys.includes("state:inventory-fence"));
+	assert.ok(kvKeys.some(key => key.startsWith("state:preview:")));
+	for (const key of kvKeys) assert.match(key, /^state:(inventory-fence$|preview:)/, "no legacy keys, aliases or list calls");
+});
+
+test("Registry backend runs offline under the pinned EmDash dispatcher, SQLite storage and workerd", async t => {
+	const { runtime, manifest, dispatch, send, calls } = await sandbox(t);
 	assert.equal((await dispatch(load, 10)).status, 403);
 	// Seed a synthetic full catalog in the disposable host, then read through
 	// the unchanged backend, including the actual getMany bridge and SQL batches.
