@@ -21,13 +21,11 @@
 
 ## Install Inventory
 
-The released plugin provides the admin interface. The
-[service](../service/README.md) has no production deployment. To try the
-ledger without a service, use the [local tests](implementation/local-pool-units.md#verify-locally).
-The Registry plugin connects to `inventory.dinkuskit.com` and uses
-`dinkuskit.com` for account approval. It cannot point to a local test
-ledger. For a site with service access, install **DinkusKit Inventory**
-(`dinkus-inventory`) from the Registry. Its test channel is `dinkus-inventory-beta`.
+The current Registry build of **DinkusKit Inventory** (`dinkus-inventory`)
+tracks stock in EmDash plugin storage without an account or network access.
+Read [Standalone Stock Tracker](standalone.md) before starting a dataset or
+preparing a handoff. This is not an automated checkout provider. The
+[service](../service/README.md) has no production deployment.
 For the CLI, local testing, or programmatic integration, install the npm
 package:
 
@@ -42,8 +40,7 @@ deploys the ledger in `service/`. To try the single-store adapter, follow the
 from a checkout of this repository.
 
 For each deployment, verify the Registry publisher identity and
-make sure the plugin's declared hosts match the account and Inventory
-endpoints. See [release setup](RELEASING.md#one-time-setup-owner).
+check that the plugin declares no external hosts or capabilities. See [release setup](RELEASING.md#one-time-setup-owner).
 
 ## Portable admin preview (#108)
 
@@ -72,8 +69,8 @@ follow-up warehouse screens.
   canonical writer committed the balance effects and immutable receipt
   together; a timeout remains unknown until the same command identity is
   resolved.
-- EmDash, Commerce, the CLI and jobs use the same command engine. Clients
-  must respect its permissions and never fall back to another stock counter.
+- Managed integrations and the CLI must respect the service command boundary.
+  Standalone tracking is never a fallback for a managed pool.
 - Commerce's Registry build currently supports manual availability. For a
   managed integration, the library can use one provider for the site, either
   DinkusKit Inventory or a conforming alternative. Unmanaged products send
@@ -90,6 +87,8 @@ follow-up warehouse screens.
 See the [charter](CHARTER.md) for product scope, the
 [command and receipt contract](COMMAND-RECEIPT-CONTRACT.md) for mutation
 semantics, and the [CLI specification](CLI-SPEC.md) for operator commands.
+
+The following sections describe the separate service, not standalone behavior.
 
 ### Opening counts and adjustments
 
@@ -236,7 +235,7 @@ connections and the local tests that cover the last unit in stock.
 Use the local SQLite adapter for development and tests. It refuses production
 mode and in-memory storage. The [service](../service/README.md) has two Workers.
 The private `dinkuskit-inventory` Worker serves same-account stock reads with a
-SQLite-backed Durable Object per pool. The plugin and CLI call the separate
+SQLite-backed Durable Object per pool. Service clients such as the CLI can call the separate
 [`dinkuskit-inventory-hosted` API](../service/src/cloudflare/hosted-worker.ts)
 for authorized reads and changes. Neither configuration declares a public
 route. Workers.dev and preview URLs are disabled.

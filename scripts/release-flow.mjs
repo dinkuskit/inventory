@@ -803,7 +803,7 @@ export async function prepareRegistryWorkspace({
   await rm(workspaceDir, { recursive: true, force: true });
   await mkdir(workspaceDir, { recursive: true });
 
-  // src/plugin.ts bundles the managed-SKU and store-connect entries from service/src, and the
+  // The tracker bundles the exact-decimal kernel from service/src, and the
   // listing folders exist only once the Registry listing has copy and images.
   for (const entry of ["src", "service/src", "README.md", "LICENSE", "tsconfig.json", "docs/registry-listing", "assets/listing"]) {
     if (!existsSync(join(root, entry))) continue;

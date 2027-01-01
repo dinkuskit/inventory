@@ -64,10 +64,10 @@ No npm token or Registry password is stored in this repository.
 
 Check these prerequisites in order.
 
-1. **Hosted endpoints.** Keep `emdash-plugin.jsonc` and `src/plugin.ts` aligned.
-   Accounts use `dinkuskit.com` and Inventory uses `inventory.dinkuskit.com`.
-   Release preparation checks for placeholders. Verify hosted Connect separately
-   after deploying the service and registering the Registry callback and proof paths.
+1. **Offline Registry boundary.** Verify the extracted artifact declares no hosts,
+   capabilities or public routes. Run `bin/verify-inventory full` for the workerd
+   tracker journey and 120 KiB backend ceiling. Hosted compatibility tests do
+   not establish Registry behavior.
 2. **Publisher.** The manifest uses the DinkusKit publisher DID
    `did:plc:ekk4pjmkh3k3ql2kfoex3qt4`. Use that identity for both Registry
    profiles. Cut beta reads existing releases from this publisher.

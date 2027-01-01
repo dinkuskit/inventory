@@ -1,6 +1,14 @@
 # Can checkout reserve stock?
 
-**The Template Store starter cannot reserve stock through Inventory yet.**
+**The Standalone Stock Tracker cannot reserve stock.** The current Registry
+build exposes only private Block Kit administration. It has no Connect, hold,
+release, consume or public proof routes. Checkout-Managed Inventory requires
+the Store Worker's SQLite Durable Object, wired separately. A frozen export
+or delegation receipt does not install that integration. See [handoff](standalone.md).
+
+## Historical starter review (29 December 2026)
+
+At the revisions below the Template Store starter could not reserve stock.
 Commerce can use a product’s manual stock status. Inventory can reserve a
 whole basket locally. Installing the Inventory plugin does not connect those
 two paths.
@@ -33,7 +41,7 @@ at zero. Delivery changes the ticket status only.
    It cannot create the initial reservation.
 3. **Hold coordination.** [Host][host] checks a mounted Inventory plugin
    for private `POST holds/pin` and `POST holds/release` routes. These act
-   on a hold reference. The [plugin][routes] exposes only `admin` and
+   on a hold reference. The [then-current plugin][routes] exposed only `admin` and
    `GET store-proof`. When Host detects the plugin without those routes,
    it reports `inventory:holds/pin+release`, sets `inventoryHolds` and
    Commerce’s `pinnedHolds` to false, and prevents replacing a checkout
