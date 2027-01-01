@@ -100,6 +100,7 @@
     "proof:stock-reservation:real": "bin/prove-stock-reservation-real"
   },
   "peerDependencies": {
+    "@cloudflare/kumo": "2.19.0",
     "emdash": "1.8.0",
     "react": ">=18"
   },
@@ -111,6 +112,7 @@
   "devDependencies": {
     "@changesets/changelog-github": "1.0.1",
     "@changesets/cli": "3.0.3",
+    "@cloudflare/kumo": "2.19.0",
     "@emdash-cms/blocks": "1.8.0",
     "@emdash-cms/plugin-cli": "0.13.9",
     "@emdash-cms/sandbox-workerd": "0.9.11",

@@ -4,8 +4,9 @@ The React grid and the sandboxed Registry plugin are separate clients, not
 separate inventory systems. The Registry plugin still renders Block Kit. The
 npm package `@dinkuskit/inventory` publishes the two portable subpaths as built
 ES modules with declarations (`scripts/build-admin.mjs`); `admin-ui` needs an
-optional React 18+ peer. Server and shopper imports do not load React, and
-neither subpath enters the sandboxed Registry bundle.
+optional React 18+ peer and `@cloudflare/kumo` 2.19.0, the version EmDash 1.8.0
+Admin pins. Server and shopper imports load neither, and neither subpath enters
+the sandboxed Registry bundle.
 
 | Subpath | Source |
 | --- | --- |
@@ -26,6 +27,12 @@ import "@dinkuskit/inventory/admin-ui/inventory-admin.css";
 const client = createHttpAdminClient(adminFetch);
 <InventoryAdminApp client={client} scope={adminScope} />;
 ```
+
+The workbench renders [Kumo](https://github.com/cloudflare/kumo) components from
+the host's own copy. EmDash Admin already loads Kumo's styles and tokens, so its
+light and dark modes apply. Any other host must also load
+`@cloudflare/kumo/styles/standalone`, or the Tailwind setup in Kumo's guide, and
+set `data-mode="dark"` for dark mode. `inventory-admin.css` holds layout only.
 
 `scope` must be stable and distinct per user, site, pool and location binding.
 Use an opaque non-secret identifier. The tab stores the exact pending command

@@ -1,3 +1,4 @@
+import { Badge, Banner, Button, Input, LayerCard, Select, Table, Tabs, Text } from "@cloudflare/kumo";
 import { useRef, useState, type FocusEvent } from "react";
 import { compareExactDecimal } from "../../service/src/domain/exact-decimal.ts";
 import { countDelta, isLow, unitLabel, type InventoryAdminClient, type InventoryRowDto } from "../../service/src/admin-contract/index.ts";
@@ -10,6 +11,7 @@ import { useAdmin, type Send } from "./use-admin.ts";
 export { Drawer, ReceivingView, SettingsView, TransfersView };
 const tabs = ["All", "Tracked", "Low / Sold out", "Untracked"] as const;
 const states = ["Tracked SKUs", "In stock", "Low stock", "Sold out", "Untracked"] as const;
+const dots = ["neutral", "success", "warning", "error", "neutral"] as const;
 type Section = "stock" | "receiving" | "transfers" | "settings";
 function status(row: InventoryRowDto) {
 	if (!row.skuId) return 4;
@@ -45,8 +47,8 @@ function Stepper({ row, busy, send, report }: StepperProps) {
 		if (event.relatedTarget || event.currentTarget.ownerDocument.hasFocus()) finish(true);
 	}
 	return <div className="dk-stepper">
-		<button disabled={busy} aria-label={`Decrease ${row.sku}`} onClick={() => submit(row, "-1", true)}>−</button>
-		<input aria-label={`On hand ${row.sku}`} inputMode="decimal" disabled={busy} value={draft ?? row.onHand}
+		<Button size="sm" shape="square" disabled={busy} aria-label={`Decrease ${row.sku}`} onClick={() => submit(row, "-1", true)}>−</Button>
+		<Input size="sm" aria-label={`On hand ${row.sku}`} inputMode="decimal" disabled={busy} value={draft ?? row.onHand}
 			onFocus={event => event.currentTarget.select()}
 			onChange={event => { editing.current ??= row; setDraft(event.target.value); }} onBlur={blur}
 			onKeyDown={event => {
@@ -55,7 +57,7 @@ function Stepper({ row, busy, send, report }: StepperProps) {
 				finish(event.key === "Enter");
 				event.currentTarget.blur();
 			}} />
-		<button disabled={busy} aria-label={`Increase ${row.sku}`} onClick={() => submit(row, "1", true)}>+</button>
+		<Button size="sm" shape="square" disabled={busy} aria-label={`Increase ${row.sku}`} onClick={() => submit(row, "1", true)}>+</Button>
 	</div>;
 }
 
@@ -117,49 +119,57 @@ function Grid({ client, scope, features }: InventoryAdminProps) {
 		? compareExactDecimal(a.available, b.available) : a[sort.field].localeCompare(b[sort.field])));
 	function heading(label: string, field: typeof sort.field) {
 		const active = sort.field === field;
-		return <th aria-sort={!active ? "none" : sort.direction === 1 ? "ascending" : "descending"}>
-			<button onClick={() => setSort({ field, direction: active ? -sort.direction : 1 })}>
+		return <Table.Head aria-sort={!active ? "none" : sort.direction === 1 ? "ascending" : "descending"}>
+			<Button className="dk-flush" variant="ghost" size="sm" onClick={() => setSort({ field, direction: active ? -sort.direction : 1 })}>
 				{label}{active && (sort.direction === 1 ? " ↑" : " ↓")}
-			</button>
-		</th>;
+			</Button>
+		</Table.Head>;
+	}
+	function show(next: Section) {
+		setSection(next);
+		setMessage("");
 	}
 	function select(sku?: string) {
 		setSelected(sku);
 		setConflict(undefined);
 		setMessage("");
 	}
-	const notice = unknown ? <div role="alert">Outcome unknown: {unknown.input.commandId}. Remaining edits were not sent. {" "}
-		<button disabled={!!pending.length} onClick={retry}>Retry original command</button></div>
-		: message && <div role="status">{message}{conflict && ` ${conflict.row.sku}: ${conflict.row.onHand} on hand · ${conflict.row.reserved} held · ${conflict.row.available} available`}</div>;
+	const notice = unknown ? <Banner role="alert" variant="error"
+		description={`Outcome unknown: ${unknown.input.commandId}. Remaining edits were not sent.`}
+		action={<Banner.Action disabled={!!pending.length} onClick={retry}>Retry original command</Banner.Action>} />
+		: message && <Banner role="status" variant={conflict ? "alert" : "default"}
+			description={`${message}${conflict ? ` ${conflict.row.sku}: ${conflict.row.onHand} on hand · ${conflict.row.reserved} held · ${conflict.row.available} available` : ""}`} />;
 	const busyAll = !!unknown || pending.length > 0;
 	return <section className="dk-inv" aria-label="Inventory">
-		{showTopNav && <nav className="dk-nav" aria-label="Inventory views">
-			<button aria-pressed={activeSection === "stock"} onClick={() => { setSection("stock"); setMessage(""); }}>Stock</button>
-			{poEnabled && <button aria-pressed={activeSection === "receiving"} onClick={() => { setSection("receiving"); setMessage(""); }}>Receiving</button>}
-			{transfersUnlocked && <button aria-pressed={activeSection === "transfers"} onClick={() => { setSection("transfers"); setMessage(""); }}>Transfers</button>}
-			<button aria-pressed={activeSection === "settings"} onClick={() => { setSection("settings"); setMessage(""); }}>Settings</button>
-		</nav>}
+		{showTopNav && <nav aria-label="Inventory views"><Tabs variant="underline" value={activeSection} onValueChange={value => show(value as Section)} tabs={[
+			{ value: "stock", label: "Stock" },
+			...(poEnabled ? [{ value: "receiving", label: "Receiving" }] : []),
+			...(transfersUnlocked ? [{ value: "transfers", label: "Transfers" }] : []),
+			{ value: "settings", label: "Settings" },
+		]} /></nav>}
 		{activeSection === "stock" && <>
-			<div className="dk-kpis">{states.map((name, i) => <span data-stock={i} key={name}>{name} <b>{counts[i]}</b></span>)}</div>
+			<LayerCard className="dk-kpis">{states.map((name, i) => <span key={name}><Badge variant={dots[i]} appearance="dot">{name}</Badge> <b>{counts[i]}</b></span>)}</LayerCard>
 			<div className="dk-bar">
-				<div className="dk-tabs">{tabs.map((label, i) => <button key={label} aria-pressed={i === tab} onClick={() => setTab(i)}>{label}</button>)}</div>
-				<select aria-label="Category" value={category} onChange={e => setCategory(e.target.value)}>
-					<option value="">All categories</option>{categories.map(c => <option key={c}>{c}</option>)}
-				</select>
-				<input type="search" placeholder="Search SKU or product" aria-label="Search inventory" value={query} onChange={e => setQuery(e.target.value)} />
+				<Tabs className="dk-push" value={String(tab)} onValueChange={value => setTab(Number(value))}
+					tabs={tabs.map((label, i) => ({ value: String(i), label }))} />
+				<Select aria-label="Category" value={category} onValueChange={value => setCategory(value ?? "")}
+					items={[{ value: "", label: "All categories" }, ...categories.map(c => ({ value: c, label: c }))]} />
+				<Input type="search" placeholder="Search SKU or product" aria-label="Search inventory" value={query} onChange={e => setQuery(e.target.value)} />
 			</div>
 			{!current && notice}
-			<div className="dk-scroll"><table>
-				<thead><tr>{heading("Product", "displayName")}{heading("SKU", "sku")}<th>Status</th><th>On hand</th><th>Held</th>{heading("Available", "available")}</tr></thead>
-				<tbody>{visible.map(row => <tr key={row.skuId ?? row.sku}>
-					<td><button className="dk-link" onClick={() => select(row.sku)}>{row.displayName}</button></td>
-					<td>{row.sku}</td><td><span data-stock={status(row)}>{states[status(row)]}</span></td>
-					<td>{row.skuId ? <div className="dk-line"><Stepper row={row} send={send} busy={!!unknown || pending.includes(row.skuId)} report={setMessage} />
-						<small>{unitLabel(row.unit)}</small></div> : <button onClick={() => select(row.sku)}>+ Track</button>}</td>
-					<td>{row.skuId ? row.reserved : "—"}</td><td><b>{row.skuId ? row.available : "—"}</b></td>
-				</tr>)}</tbody>
-			</table></div>
-			{!visible.length && <p>No matching SKUs.</p>}
+			<LayerCard className="dk-scroll"><Table>
+				<Table.Header variant="compact"><Table.Row>{heading("Product", "displayName")}{heading("SKU", "sku")}<Table.Head>Status</Table.Head>
+					<Table.Head>On hand</Table.Head><Table.Head>Held</Table.Head>{heading("Available", "available")}</Table.Row></Table.Header>
+				<Table.Body>{visible.map(row => <Table.Row key={row.skuId ?? row.sku}>
+					<Table.Cell><Button className="dk-flush" variant="ghost" onClick={() => select(row.sku)}>{row.displayName}</Button></Table.Cell>
+					<Table.Cell>{row.sku}</Table.Cell>
+					<Table.Cell><Badge variant={dots[status(row)]} appearance="dot">{states[status(row)]}</Badge></Table.Cell>
+					<Table.Cell>{row.skuId ? <div className="dk-line"><Stepper row={row} send={send} busy={!!unknown || pending.includes(row.skuId)} report={setMessage} />
+						<Text as="span" variant="secondary" size="sm">{unitLabel(row.unit)}</Text></div> : <Button size="sm" onClick={() => select(row.sku)}>+ Track</Button>}</Table.Cell>
+					<Table.Cell>{row.skuId ? row.reserved : "—"}</Table.Cell><Table.Cell><b>{row.skuId ? row.available : "—"}</b></Table.Cell>
+				</Table.Row>)}</Table.Body>
+			</Table></LayerCard>
+			{!visible.length && <Text variant="secondary">No matching SKUs.</Text>}
 			{current && <Drawer key={current.skuId ?? current.sku} row={current} client={client} send={send} notice={notice}
 				busy={!!unknown || pending.includes(current.skuId ?? current.sku)} onClose={() => select()}
 				conflict={conflict?.row.skuId === current.skuId ? conflict : undefined} />}
