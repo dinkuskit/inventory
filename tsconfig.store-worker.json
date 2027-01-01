@@ -1,0 +1,15 @@
+{
+	"extends": "./service/tsconfig.json",
+	"compilerOptions": {
+		"rootDir": ".",
+		"outDir": ".tmp/store-worker-types",
+		"noEmit": false,
+		"declaration": true,
+		"emitDeclarationOnly": true,
+		// Emit only: typecheck:cloudflare checks this source. Releases install the root alone,
+		// where the Workers ambient types are absent.
+		"noCheck": true,
+		"types": []
+	},
+	"include": ["service/src/cloudflare/store-worker.ts"]
+}

@@ -1,9 +1,10 @@
 import { managedSkuTable, widenManagedSkuUnits } from "../storage/managed-sku-schema.ts";
 import { ensureReceiptHistoryIndexes } from "../storage/receipt-history-schema.ts";
+import { createCheckoutHoldTables } from "../storage/checkout-hold-schema.ts";
 
 export const CLOUDFLARE_INVENTORY_SCHEMA =
 	"dinkuskit.inventory.cloudflare-schema-status/v1" as const;
-export const CLOUDFLARE_INVENTORY_SCHEMA_VERSION = 9 as const;
+export const CLOUDFLARE_INVENTORY_SCHEMA_VERSION = 10 as const;
 
 const CLOUDFLARE_INVENTORY_V2_TABLES = [
 	"inventory_balances",
@@ -31,6 +32,7 @@ const V6_MIGRATION_APPLIED_AT = "2026-09-25T20:55:00.000Z";
 const V7_MIGRATION_APPLIED_AT = "2026-09-26T02:44:00.000Z";
 const V8_MIGRATION_APPLIED_AT = "2026-09-26T13:23:00.000Z";
 const V9_MIGRATION_APPLIED_AT = "2026-09-26T15:40:00.000Z";
+const V10_MIGRATION_APPLIED_AT = "2026-12-29T16:00:00.000Z";
 
 export const CLOUDFLARE_INVENTORY_V4_TABLES = [
 	"inventory_balances",
@@ -43,9 +45,15 @@ export const CLOUDFLARE_INVENTORY_V4_TABLES = [
 	"inventory_transfers",
 ] as const;
 
-export const CLOUDFLARE_INVENTORY_TABLES = [
+export const CLOUDFLARE_INVENTORY_V9_TABLES = [
 	...CLOUDFLARE_INVENTORY_V4_TABLES,
 	"inventory_reservations",
+].sort();
+
+export const CLOUDFLARE_INVENTORY_TABLES = [
+	...CLOUDFLARE_INVENTORY_V9_TABLES,
+	"inventory_checkout_hold_slots",
+	"inventory_checkout_holds",
 ].sort();
 
 export type CloudflareInventorySchemaStatus = Readonly<{
@@ -56,6 +64,8 @@ export type CloudflareInventorySchemaStatus = Readonly<{
 
 export type CloudflareInventoryRecordCounts = Readonly<{
 	balances: number;
+	checkoutHoldSlots: number;
+	checkoutHolds: number;
 	commandResults: number;
 	confirmations: number;
 	receipts: number;
@@ -97,6 +107,28 @@ function assertExactSchema(storage: DurableObjectStorage): void {
 	const migrations = migrationVersions(storage);
 	if (
 		![
+			["10"],
+			["9", "10"],
+			["8", "9", "10"],
+			["7", "8", "9", "10"],
+			["6", "7", "8", "9", "10"],
+			["5", "6", "7", "8", "9", "10"],
+			["4", "5", "6", "7", "8", "9", "10"],
+			["3", "4", "5", "6", "7", "8", "9", "10"],
+			["2", "3", "4", "5", "6", "7", "8", "9", "10"],
+		].some((expected) => sameStrings(migrations.map(String), expected))
+	) {
+		throw new Error("Cloudflare Inventory schema migration history is invalid.");
+	}
+	if (!sameStrings(inventoryTables(storage), [...CLOUDFLARE_INVENTORY_TABLES])) {
+		throw new Error("Cloudflare Inventory schema tables are incompatible.");
+	}
+}
+
+function assertV9Schema(storage: DurableObjectStorage): void {
+	const migrations = migrationVersions(storage);
+	if (
+		![
 			["9"],
 			["8", "9"],
 			["7", "8", "9"],
@@ -109,7 +141,7 @@ function assertExactSchema(storage: DurableObjectStorage): void {
 	) {
 		throw new Error("Cloudflare Inventory schema migration history is invalid.");
 	}
-	if (!sameStrings(inventoryTables(storage), [...CLOUDFLARE_INVENTORY_TABLES])) {
+	if (!sameStrings(inventoryTables(storage), [...CLOUDFLARE_INVENTORY_V9_TABLES])) {
 		throw new Error("Cloudflare Inventory schema tables are incompatible.");
 	}
 }
@@ -561,10 +593,24 @@ function migrateV8ToV9(storage: DurableObjectStorage): void {
 			V9_MIGRATION_APPLIED_AT,
 		)
 		.toArray();
+	assertV9Schema(storage);
+}
+
+function migrateV9ToV10(storage: DurableObjectStorage): void {
+	assertV9Schema(storage);
+	createCheckoutHoldTables((statement) => storage.sql.exec(statement).toArray());
+	storage.sql
+		.exec(
+			`INSERT INTO inventory_schema_migrations (version, applied_at)
+			 VALUES (?, ?)`,
+			10,
+			V10_MIGRATION_APPLIED_AT,
+		)
+		.toArray();
 	assertExactSchema(storage);
 }
 
-function ensureSchemaUpToV9(
+function ensureSchemaUpToV10(
 	storage: DurableObjectStorage,
 	existingTables: readonly string[],
 ): void {
@@ -578,23 +624,34 @@ function ensureSchemaUpToV9(
 	}
 	if (sameStrings(existingTables, [...CLOUDFLARE_INVENTORY_TABLES])) {
 		const versions = migrationVersions(storage);
-		if (versions.includes(9)) {
+		if (versions.includes(10)) {
 			assertExactSchema(storage);
+			return;
+		}
+		throw new Error("Cloudflare Inventory schema migration history is invalid.");
+	}
+	if (sameStrings(existingTables, [...CLOUDFLARE_INVENTORY_V9_TABLES])) {
+		const versions = migrationVersions(storage);
+		if (versions.includes(9)) {
+			migrateV9ToV10(storage);
 			return;
 		}
 		if (versions.includes(8)) {
 			migrateV8ToV9(storage);
+			migrateV9ToV10(storage);
 			return;
 		}
 		if (versions.includes(7)) {
 			migrateV7ToV8(storage);
 			migrateV8ToV9(storage);
+			migrateV9ToV10(storage);
 			return;
 		}
 		if (versions.includes(6)) {
 			migrateV6ToV7(storage);
 			migrateV7ToV8(storage);
 			migrateV8ToV9(storage);
+			migrateV9ToV10(storage);
 			return;
 		}
 		if (versions.at(-1) === 5) {
@@ -602,6 +659,7 @@ function ensureSchemaUpToV9(
 			migrateV6ToV7(storage);
 			migrateV7ToV8(storage);
 			migrateV8ToV9(storage);
+			migrateV9ToV10(storage);
 			return;
 		}
 		throw new Error("Cloudflare Inventory schema migration history is invalid.");
@@ -612,6 +670,7 @@ function ensureSchemaUpToV9(
 		migrateV6ToV7(storage);
 		migrateV7ToV8(storage);
 		migrateV8ToV9(storage);
+		migrateV9ToV10(storage);
 		return;
 	}
 	if (sameStrings(existingTables, CLOUDFLARE_INVENTORY_V3_TABLES)) {
@@ -621,6 +680,7 @@ function ensureSchemaUpToV9(
 		migrateV6ToV7(storage);
 		migrateV7ToV8(storage);
 		migrateV8ToV9(storage);
+		migrateV9ToV10(storage);
 		return;
 	}
 	if (sameStrings(existingTables, CLOUDFLARE_INVENTORY_V2_TABLES)) {
@@ -631,6 +691,7 @@ function ensureSchemaUpToV9(
 		migrateV6ToV7(storage);
 		migrateV7ToV8(storage);
 		migrateV8ToV9(storage);
+		migrateV9ToV10(storage);
 		return;
 	}
 	throw new Error(
@@ -647,7 +708,7 @@ export function initializeCloudflareInventorySchema(
 		};
 		const existingTables = inventoryTables(storage);
 		if (existingTables.length > 0) {
-			ensureSchemaUpToV9(storage, existingTables);
+			ensureSchemaUpToV10(storage, existingTables);
 			ensureReceiptHistoryIndexes(exec);
 			return;
 		}
@@ -713,6 +774,7 @@ export function initializeCloudflareInventorySchema(
 		createManagedSkuTable(storage);
 		createStockTransferTable(storage);
 		createReservationTable(storage);
+		createCheckoutHoldTables(exec);
 		storage.sql
 			.exec(
 				`CREATE TABLE inventory_receipts (
@@ -742,7 +804,7 @@ export function initializeCloudflareInventorySchema(
 				`INSERT INTO inventory_schema_migrations (version, applied_at)
 				 VALUES (?, ?)`,
 				CLOUDFLARE_INVENTORY_SCHEMA_VERSION,
-				V9_MIGRATION_APPLIED_AT,
+				V10_MIGRATION_APPLIED_AT,
 			)
 			.toArray();
 		assertExactSchema(storage);
@@ -764,6 +826,8 @@ export function readCloudflareInventorySchemaStatus(
 function rowCount(storage: DurableObjectStorage, table: string): number {
 	const allowed = new Set([
 		"inventory_balances",
+		"inventory_checkout_hold_slots",
+		"inventory_checkout_holds",
 		"inventory_command_results",
 		"inventory_opening_balance_confirmations",
 		"inventory_receipts",
@@ -782,6 +846,8 @@ export function readCloudflareInventoryRecordCounts(
 ): CloudflareInventoryRecordCounts {
 	return {
 		balances: rowCount(storage, "inventory_balances"),
+		checkoutHoldSlots: rowCount(storage, "inventory_checkout_hold_slots"),
+		checkoutHolds: rowCount(storage, "inventory_checkout_holds"),
 		commandResults: rowCount(storage, "inventory_command_results"),
 		confirmations: rowCount(
 			storage,

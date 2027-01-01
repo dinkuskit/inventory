@@ -19,7 +19,17 @@ import type {
 } from "../features/stock-transfer/index.ts";
 import type { ReservationRecord } from "../features/stock-reservation/index.ts";
 import type {
+	CheckoutHoldKind,
+	CheckoutHoldOwnerRecord,
+	CheckoutHoldSlotRecord,
+} from "../features/checkout-inventory/index.ts";
+import {
+	checkoutHoldOwnerFrom,
+	checkoutHoldSlotFrom,
+} from "./checkout-hold-schema.ts";
+import type {
 	ActiveLocationBalanceSnapshot,
+	CheckoutHoldMutationCommit,
 	InventoryStore,
 	InventoryTransaction,
 	ListLocationsQuery,
@@ -371,6 +381,71 @@ class CloudflareSqliteInventoryTransaction implements InventoryTransaction {
 				          reservation_id LIMIT 1`,
 				this.#poolId,
 				orderLineKey,
+			),
+		);
+	}
+
+	getCheckoutHoldOwner(
+		siteId: string,
+		orderId: string,
+		holdKind: CheckoutHoldKind,
+	): CheckoutHoldOwnerRecord | null {
+		return checkoutHoldOwnerFrom(
+			first(
+				this.#storage,
+				`SELECT pool_id, site_id, order_id, hold_kind, current_generation,
+				        hold_ref, attempt_id, operation_key, linked_operation_id,
+				        status, release_obligated, version, updated_at
+				 FROM inventory_checkout_holds
+				 WHERE pool_id = ? AND site_id = ? AND order_id = ? AND hold_kind = ?`,
+				this.#poolId,
+				siteId,
+				orderId,
+				holdKind,
+			),
+		);
+	}
+
+	getCheckoutHoldSlot(
+		siteId: string,
+		orderId: string,
+		holdKind: CheckoutHoldKind,
+		generation: number,
+	): CheckoutHoldSlotRecord | null {
+		return checkoutHoldSlotFrom(
+			first(
+				this.#storage,
+				`SELECT pool_id, site_id, order_id, hold_kind, generation,
+				        hold_ref, attempt_id, linked_operation_id,
+				        pin_operation_key, release_operation_key,
+				        consume_operation_key, status, pin_receipt_json,
+				        terminal_receipt_json
+				 FROM inventory_checkout_hold_slots
+				 WHERE pool_id = ? AND site_id = ? AND order_id = ? AND hold_kind = ? AND generation = ?`,
+				this.#poolId,
+				siteId,
+				orderId,
+				holdKind,
+				generation,
+			),
+		);
+	}
+
+	getCheckoutHoldOwnerByLinkedOperationId(
+		siteId: string,
+		linkedOperationId: string,
+	): CheckoutHoldOwnerRecord | null {
+		return checkoutHoldOwnerFrom(
+			first(
+				this.#storage,
+				`SELECT pool_id, site_id, order_id, hold_kind, current_generation,
+				        hold_ref, attempt_id, operation_key, linked_operation_id,
+				        status, release_obligated, version, updated_at
+				 FROM inventory_checkout_holds
+				 WHERE pool_id = ? AND site_id = ? AND linked_operation_id = ?`,
+				this.#poolId,
+				siteId,
+				linkedOperationId,
 			),
 		);
 	}
@@ -986,16 +1061,138 @@ class CloudflareSqliteInventoryTransaction implements InventoryTransaction {
 		).toArray();
 		this.storeCommandResult(input);
 	}
+
+	commitCheckoutHoldMutation(input: CheckoutHoldMutationCommit): void {
+		if (input.slot.poolId !== this.#poolId) {
+			throw new Error("A transaction cannot cross inventory pools.");
+		}
+		if (input.reservationBatch !== undefined) {
+			this.commitStockReservationBatch(input.reservationBatch);
+		}
+		if (input.owner !== null) {
+			if (input.owner.poolId !== this.#poolId) {
+				throw new Error("A transaction cannot cross inventory pools.");
+			}
+			if (input.previousOwner === null) {
+				this.#storage.sql.exec(
+					`INSERT INTO inventory_checkout_holds (
+						pool_id, site_id, order_id, hold_kind, current_generation,
+						hold_ref, attempt_id, operation_key, linked_operation_id,
+						status, release_obligated, version, updated_at
+					) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+					input.owner.poolId,
+					input.owner.siteId,
+					input.owner.orderId,
+					input.owner.holdKind,
+					input.owner.currentGeneration,
+					input.owner.holdRef,
+					input.owner.attemptId,
+					input.owner.operationKey,
+					input.owner.linkedOperationId,
+					input.owner.status,
+					input.owner.releaseObligated ? 1 : 0,
+					input.owner.version,
+					input.owner.updatedAt,
+				).toArray();
+			} else {
+				const updated = this.#storage.sql.exec<SqlRow>(
+					`UPDATE inventory_checkout_holds
+					 SET current_generation = ?, hold_ref = ?, attempt_id = ?,
+					     operation_key = ?, linked_operation_id = ?, status = ?,
+					     release_obligated = ?, version = ?, updated_at = ?
+					 WHERE pool_id = ? AND site_id = ? AND order_id = ?
+					   AND hold_kind = ? AND version = ?
+					 RETURNING order_id`,
+					input.owner.currentGeneration,
+					input.owner.holdRef,
+					input.owner.attemptId,
+					input.owner.operationKey,
+					input.owner.linkedOperationId,
+					input.owner.status,
+					input.owner.releaseObligated ? 1 : 0,
+					input.owner.version,
+					input.owner.updatedAt,
+					input.owner.poolId,
+					input.owner.siteId,
+					input.owner.orderId,
+					input.owner.holdKind,
+					input.previousOwner.version,
+				).toArray();
+				if (updated.length !== 1) {
+					throw new Error("Checkout hold ownership update lost its target row.");
+				}
+			}
+		}
+		if (input.previousSlot === null) {
+			this.#storage.sql.exec(
+				`INSERT INTO inventory_checkout_hold_slots (
+					pool_id, site_id, order_id, hold_kind, generation, hold_ref,
+					attempt_id, linked_operation_id, pin_operation_key,
+					release_operation_key, consume_operation_key, status,
+					pin_receipt_json, terminal_receipt_json
+				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				input.slot.poolId,
+				input.slot.siteId,
+				input.slot.orderId,
+				input.slot.holdKind,
+				input.slot.generation,
+				input.slot.holdRef,
+				input.slot.attemptId,
+				input.slot.linkedOperationId,
+				input.slot.pinOperationKey,
+				input.slot.releaseOperationKey,
+				input.slot.consumeOperationKey,
+				input.slot.status,
+				input.slot.pinReceipt ? JSON.stringify(input.slot.pinReceipt) : null,
+				input.slot.terminalReceipt
+					? JSON.stringify(input.slot.terminalReceipt)
+					: null,
+			).toArray();
+		} else {
+			const updated = this.#storage.sql.exec<SqlRow>(
+				`UPDATE inventory_checkout_hold_slots
+				 SET hold_ref = ?, attempt_id = ?, linked_operation_id = ?,
+				     pin_operation_key = ?, release_operation_key = ?,
+				     consume_operation_key = ?, status = ?, pin_receipt_json = ?,
+				     terminal_receipt_json = ?
+				 WHERE pool_id = ? AND site_id = ? AND order_id = ?
+				   AND hold_kind = ? AND generation = ? AND status = ?
+				 RETURNING order_id`,
+				input.slot.holdRef,
+				input.slot.attemptId,
+				input.slot.linkedOperationId,
+				input.slot.pinOperationKey,
+				input.slot.releaseOperationKey,
+				input.slot.consumeOperationKey,
+				input.slot.status,
+				input.slot.pinReceipt ? JSON.stringify(input.slot.pinReceipt) : null,
+				input.slot.terminalReceipt
+					? JSON.stringify(input.slot.terminalReceipt)
+					: null,
+				input.slot.poolId,
+				input.slot.siteId,
+				input.slot.orderId,
+				input.slot.holdKind,
+				input.slot.generation,
+				input.previousSlot.status,
+			).toArray();
+			if (updated.length !== 1) {
+				throw new Error("Checkout hold slot update lost its target row.");
+			}
+		}
+	}
 }
 
 export class CloudflareSqliteInventoryStore implements InventoryStore {
 	readonly #storage: DurableObjectStorage;
 	readonly #poolId: string;
+	readonly #assertAuthority?: () => void;
 
 	constructor(
 		options: Readonly<{
 			storage: DurableObjectStorage;
 			poolId: string;
+			assertAuthority?: () => void;
 		}>,
 	) {
 		if (options?.storage === undefined) {
@@ -1006,6 +1203,13 @@ export class CloudflareSqliteInventoryStore implements InventoryStore {
 		}
 		this.#storage = options.storage;
 		this.#poolId = options.poolId.trim();
+		this.#assertAuthority = options.assertAuthority;
+		// A legacy service adapter must never open a Store Worker ledger as
+		// an unfenced pool, even if a namespace is accidentally reused.
+		if (!this.#assertAuthority && this.#storage.sql.exec(
+			"SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'store_authority'",
+		).toArray().length) throw new Error("STORE_AUTHORITY_REQUIRED");
+		this.#assertAuthority?.();
 	}
 
 	async runTransaction<T>(
@@ -1021,6 +1225,8 @@ export class CloudflareSqliteInventoryStore implements InventoryStore {
 		);
 		try {
 			return this.#storage.transactionSync(() => {
+				// Recheck after any async command digest, before replay or mutation.
+				this.#assertAuthority?.();
 				const value = operation(transaction);
 				if (value instanceof Promise) {
 					throw new TypeError(
@@ -1376,6 +1582,7 @@ export function createCloudflareSqliteInventoryStore(
 	options: Readonly<{
 		storage: DurableObjectStorage;
 		poolId: string;
+		assertAuthority?: () => void;
 	}>,
 ): CloudflareSqliteInventoryStore {
 	return new CloudflareSqliteInventoryStore(options);
