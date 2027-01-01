@@ -12,7 +12,10 @@
 	"allowedHosts": ["dinkuskit.com", "inventory.dinkuskit.com"],
 	"admin": {
 		"pages": [{ "path": "/inventory", "label": "Inventory", "icon": "package" }],
-		"settingsSchema": { "connectionSession": { "type": "secret", "label": "Inventory session (managed automatically)" } }
+		"settingsSchema": {
+			"connectionSession": { "type": "secret", "label": "Inventory session (managed automatically)" },
+			"mcpApprovalPublicKey": { "type": "secret", "label": "Inventory MCP approval public key (Ed25519, base64; leave blank to disable apply)" }
+		}
 	},
 	"release": { "requires": { "env:emdash": "1.8.0" } }
 }

@@ -1,3 +1,4 @@
+import { inventoryRoutes, inventoryTools, type InventoryClient } from "./mcp.ts";
 import { MANAGED_SKU_UNITS } from "../service/src/features/managed-sku/index.ts";
 import type { SandboxedPlugin } from "emdash/plugin";
 import { pluginResponse } from "emdash/plugin";
@@ -275,6 +276,7 @@ function buildPluginSchemas() {
 		openingPreviewSchema,
 		openingEligibilitySchema,
 		stockReadSchema,
+		balanceSchema,
 		unit,
 		openingCommandSchema,
 		openingIntentSchema,
@@ -625,6 +627,22 @@ async function pollStoreConnect(ctx: PluginContext, adminId: string) {
 	}
 }
 
+function adjustmentCommand(commandId: string, context: StockCommand["context"], payload: StockCommand["payload"],
+	version: string, reason: StockCommand["reason"], references: StockCommand["references"]): StockCommand {
+	return {
+		schema: CMD_SCHEMA, commandId, type: "stock.adjust", context,
+		payload, reason, references,
+		expectedVersions: [{ skuId: payload.skuId, locationId: context.locationId, version }],
+	};
+}
+
+function sendStockConfirm(ctx: PluginContext, token: string, siteId: string, confirmation: string, command: StockCommand | OpeningCommand) {
+	const path = command.type === "stock.adjust" ? "/v1/stock/adjust/confirm" : "/v1/stock/opening/confirm";
+	return fetchJson(ctx, SERVICE + path, {
+		method: "POST", headers: apiHeaders(token, siteId), body: JSON.stringify({ confirmation, command }),
+	});
+}
+
 async function executeStockConfirm(
 	ctx: PluginContext,
 	adminId: string,
@@ -636,7 +654,6 @@ async function executeStockConfirm(
 	if (typeof targetCommandId !== "string" || !targetCommandId.trim()) return render(ctx, adminId);
 	const key = type === "adjustment" ? ADJ_KEY : OPEN_KEY;
 	const schema = type === "adjustment" ? schemas().adjustmentIntentSchema : schemas().openingIntentSchema;
-	const path = type === "adjustment" ? "/v1/stock/adjust/confirm" : "/v1/stock/opening/confirm";
 	const record = await ctx.kv.getVersioned<unknown>(key);
 	if (!record) return render(ctx, adminId);
 	const parsed = schema.safeParse(record.value);
@@ -660,11 +677,7 @@ async function executeStockConfirm(
 	let response: Response;
 	let body: unknown;
 	try {
-		({ response, body } = await fetchJson(ctx, SERVICE + path, {
-			method: "POST",
-			headers: apiHeaders(token, siteId),
-			body: JSON.stringify({ confirmation: frozen.preview.confirmation.value, command: frozen.command }),
-		}));
+		({ response, body } = await sendStockConfirm(ctx, token, siteId, frozen.preview.confirmation.value, frozen.command));
 	} catch {
 		return render(ctx, adminId);
 	}
@@ -1368,30 +1381,9 @@ async function handleAdmin(routeCtx: { input: unknown; user?: { id?: string } },
 			const preview = s.adjustmentPreviewSchema.parse(previewRaw);
 			if (preview.effect.onHandDelta.unit !== sku.unit || preview.effect.skuId !== sku.inventorySkuId ||
 				preview.context.locationId !== locId || preview.context.siteId !== stored.session.siteId) return notice("Inventory identity changed", SITE_IDENTITY_DESC);
-			const commandId = crypto.randomUUID();
-			const command: StockCommand = {
-				schema: CMD_SCHEMA,
-				commandId,
-				type: "stock.adjust",
-				context: {
-					siteId: stored.session.siteId,
-					poolId: preview.context.poolId,
-					locationId: preview.context.locationId,
-				},
-				payload: {
-					skuId: preview.effect.skuId,
-					delta: preview.effect.onHandDelta,
-				},
-				reason: preview.reason,
-				references: preview.references,
-				expectedVersions: [
-					{
-						skuId: preview.effect.skuId,
-						locationId: preview.context.locationId,
-						version: preview.effect.balanceBefore.version,
-					},
-				],
-			};
+			const { effect, context, reason, references } = preview;
+			const command = adjustmentCommand(crypto.randomUUID(), context, { skuId: effect.skuId, delta: effect.onHandDelta },
+				effect.balanceBefore.version, reason, references);
 			const intent: AdjustmentIntent = {
 				status: "preview",
 				initiatingAdminId: adminId,
@@ -1517,7 +1509,65 @@ async function handleAdmin(routeCtx: { input: unknown; user?: { id?: string } },
 	}
 }
 
-const plugin: SandboxedPlugin = { routes: {
+// Only these operations are reachable from MCP. Keep session credentials and
+// transport details inside the same authenticated adapter as Block Kit.
+async function mcpClient(ctx: PluginContext): Promise<InventoryClient | null> {
+	const session = (await readSession(ctx))?.session;
+	if (session?.phase !== "token" || session.expiresAt <= Date.now()) return null;
+	const { token, siteId } = session;
+	const s = schemas();
+	const request = (path: string, body?: object) => api(ctx, token, siteId, path, body);
+	const identity = { poolId: s.id, skuId: s.id, locationId: s.id };
+	const key = z.object(identity);
+	const stock = z.object({ ok: z.literal(true), balance: z.discriminatedUnion("outcome", [
+		z.object({ outcome: z.literal("found"), key, balance: z.extend(s.balanceSchema, identity) }),
+		z.object({ outcome: z.literal("not_found"), key }),
+	]) });
+	return {
+		siteId,
+		async poolId() {
+			const status = s.statusSchema.parse(await request("/v1/status"));
+			if (status.status !== "ready") throw new Error();
+			return status.operation.poolId;
+		},
+		async locations() { return s.locationsSchema.parse(await request("/v1/locations")).locations; },
+		async skus() { return s.managedSkuListSchema.parse(await request("/v1/skus")).skus; },
+		async balance(skuId, locationId) {
+			const path = `/v1/stock?sku_id=${encodeURIComponent(skuId)}&location_id=${encodeURIComponent(locationId)}`;
+			const result = stock.parse(await request(path)).balance;
+			return { key: result.key, balance: result.outcome === "found" ? result.balance : null };
+		},
+		async preview({ skuId, locationId, unit, delta, note }) {
+			return s.adjustmentPreviewSchema.parse(await request("/v1/stock/adjust/preview", {
+				skuId, locationId, delta: { unit, value: delta }, reason: { note },
+			}));
+		},
+		async confirm({ commandId, poolId, skuId, locationId, unit, delta, note, version }, confirmation) {
+			const command = adjustmentCommand(commandId, { siteId, poolId, locationId },
+				{ skuId, delta: { value: delta, unit: s.unit.parse(unit) } }, version, { note }, []);
+			const { response, body } = await sendStockConfirm(ctx, token, siteId, confirmation, command);
+			if (response.status === 409 && s.errorBodySchema.safeParse(body).data?.error === "confirmation_expired") {
+				return { outcome: "rejected", code: "confirmation_expired" };
+			}
+			const result = s.canonicalStockAdjustmentResultSchema.parse(body);
+			if (!result.schema || result.commandId !== commandId || response.status !== (result.outcome === "committed" ? 200 : 409)) throw new Error();
+			if (result.outcome === "committed") {
+				// Match the inner receipt too; never treat an ambiguous acknowledgement as success.
+				z.object({ receipt: z.object({
+					type: z.literal("stock.adjust"), commandId: z.literal(commandId), receiptId: s.id,
+					context: z.object({ siteId: z.literal(siteId), poolId: z.literal(poolId) }),
+				}) }).parse(body);
+			}
+			return result;
+		},
+	};
+}
+
+// The probe consumes JSON Schema; the repository and host pin distinct Zod
+// minor versions whose TypeScript method sets differ.
+const mcp = { tools: inventoryTools() } as unknown as SandboxedPlugin["mcp"];
+const plugin: SandboxedPlugin = { mcp, routes: {
+	...inventoryRoutes(mcpClient),
 	admin: {
 		permission: "plugins:manage",
 		handler: async (routeCtx, ctx) => handleAdmin(routeCtx, ctx),

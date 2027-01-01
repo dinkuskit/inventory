@@ -72,6 +72,7 @@ The feature grain is an Inventory responsibility, not a demand that shared
 storage adapters be duplicated into every feature.
 
 - `service/src/cloudflare/account-connections.ts` is the account-scoped SQLite control plane; it stores connection metadata only. `service/src/cloudflare/hosted-worker.ts` verifies access tokens before routing to account and pool objects.
+- `src/mcp.ts` owns the Registry MCP declarations, role checks, stock projections and independent approval verification. `tests/store-connect/plugin-mcp.test.mjs` exercises the built backend against the ledger.
 - `emdash-plugin.jsonc` and `src/plugin.ts` own the standard sandboxed Block Kit admin plugin, including the private `plugins:manage` Connect route and the public `store-proof` receipt route. Its non-routable service/publisher defaults remain deployment integration boundaries. Website/account issuance is outside this repository.
 
 - Opening-stock transport uses the existing opening-balance kernel; `service/spec/hosted-runtime/opening-stock.test.mjs` and `tests/store-connect/plugin-opening-balance.test.mjs` cover service and plugin admission/retry. `tools/opening-stock-proof*` are explicit synthetic dispatcher/workerd proof fixtures, never deployment entry points.

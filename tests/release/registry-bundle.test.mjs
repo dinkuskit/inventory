@@ -16,7 +16,9 @@ test("React and Kumo never reach the Registry backend.js", async () => {
   }
   assert.deepEqual(findForbiddenRegistryCode("export default { admin: () => ({ blocks: [] }) };"), []);
   // npm test builds and unpacks the real Registry archive first (scripts/check-registry-bundle.mjs).
-  assert.deepEqual(findForbiddenRegistryCode(await readFile(join(root, ".tmp/registry-bundle/extracted/backend.js"), "utf8")), []);
+  const backend = await readFile(join(root, ".tmp/registry-bundle/extracted/backend.js"));
+  assert.ok(backend.byteLength < 120 * 1024, `Registry backend: ${backend.byteLength} bytes`);
+  assert.deepEqual(findForbiddenRegistryCode(backend.toString("utf8")), []);
 });
 
 test("the sandbox source graph refuses React and Kumo while ./admin-ui may use them", async (t) => {
