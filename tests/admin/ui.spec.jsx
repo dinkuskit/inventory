@@ -169,6 +169,36 @@ it("drawer adjusts, sets an exact count, logs off-sale stock, edits display and 
 	expect(dialog()).toBeNull();
 });
 
+it.each([
+	["adjust", "Apply adjustment"], ["adjust", "Save count"], ["quarantine", "Log return"],
+])("clears the submitted drawer entry after replaying %s: %s", async (action, submit) => {
+	await click(bag.displayName);
+	if (submit === "Save count") await click("Set Count");
+	if (action === "quarantine") { await click("⋯"); await click("Log return (off-sale)"); }
+	const [amount, note] = dialog("form").querySelectorAll("input");
+	await type(amount, "0.125"); await type(note, "Sample");
+	client[action].mockRejectedValueOnce(new TypeError("disconnected"));
+	await click(submit);
+	expect([amount.value, note.value]).toEqual(["0.125", "Sample"]);
+	await click("Retry original command");
+	expect(client[action].mock.calls[1]).toEqual(client[action].mock.calls[0]);
+	expect([amount.value, note.value]).toEqual(["", ""]);
+	expect(button("Apply adjustment")).toBeDefined();
+});
+
+it("keeps the drawer draft on a replay conflict and an unrelated successful retry", async () => {
+	await click(bag.displayName);
+	const amount = dialog("input");
+	await type(amount, "0.125");
+	client.adjust.mockRejectedValueOnce(new TypeError("disconnected"))
+		.mockRejectedValueOnce(new InventoryError("VERSION_CONFLICT", "Stock changed", { ...bag, version: "2" }));
+	await click("Apply adjustment"); await click("Retry original command");
+	expect(amount.value).toBe("0.125");
+	client.revert.mockRejectedValueOnce(new TypeError("disconnected"));
+	await click("Revert"); await click("Retry original command");
+	expect(amount.value).toBe("0.125");
+});
+
 it("explains holds, closes on backdrop and native cancel, and marks a clean revert immutable", async () => {
 	await click(mug.displayName); await click("⋯");
 	expect(button("Untrack SKU").disabled).toBe(true);
