@@ -1,6 +1,6 @@
 import { Banner, Button, Input, LayerCard, Select, Tabs, Text } from "@cloudflare/kumo";
 import { Dialog } from "@cloudflare/kumo/primitives/dialog";
-import { useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { compareExactDecimal, subtractExactDecimal } from "../../service/src/domain/exact-decimal.ts";
 import {
 	DEFAULT_UNIT, UNIT_OPTIONS, countDelta, quantity, shopperLabel, unitLabel,
@@ -23,6 +23,9 @@ function DisplayFields({ value, change }: { value: DisplaySettings; change: (set
 const modes = ["Adjust (±)", "Set Count", "Log return (off-sale)"] as const;
 function positive(value: string) { return compareExactDecimal(value, "0") > 0; }
 
+// Private to InventoryAdminApp: standalone Drawer callers still use the result of send().
+export const DrawerCommitId = createContext<string | undefined>(undefined);
+
 type DrawerProps = {
 	row: InventoryRowDto; client: InventoryAdminClient; send: Send; busy: boolean; onClose: () => void;
 	notice?: ReactNode; conflict?: Conflict;
@@ -41,6 +44,16 @@ export function Drawer({ row, client, send, busy, onClose, notice, conflict }: D
 	const [history, setHistory] = useState<InventoryReceiptDto[]>([]);
 	const [historyError, setHistoryError] = useState(false);
 	const { skuId } = row;
+	const committedId = useContext(DrawerCommitId);
+	const unconfirmedId = useRef<string | undefined>(undefined);
+	function clearEntry() {
+		unconfirmedId.current = undefined;
+		setValue(""); setNote(""); setMode(0);
+	}
+	// Retry runs outside submit(). A revert or display save must not clear a stock draft.
+	useEffect(() => {
+		if (committedId && committedId === unconfirmedId.current) clearEntry();
+	}, [committedId]);
 	useEffect(() => {
 		if (!skuId) return;
 		let live = true;
@@ -74,7 +87,8 @@ export function Drawer({ row, client, send, busy, onClose, notice, conflict }: D
 				command = { action: "adjust", input: { ...versioned(), delta, note } };
 			}
 		} catch (error) { setError((error as Error).message); return; }
-		if (await send(command)) { setValue(""); setNote(""); setMode(0); }
+		if (await send(command)) clearEntry();
+		else unconfirmedId.current = command.input.commandId;
 	}
 	function revert(receiptId: string) {
 		void send({ action: "revert", input: { ...versioned(), receiptId } });
