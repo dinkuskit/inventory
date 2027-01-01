@@ -51,6 +51,8 @@ export {
 	createReserveStock,
 	createUnpackStock,
 	createUndoDeliverStock,
+	executePackAllStockInTransaction,
+	executePackStockInTransaction,
 } from "./execute.ts";
 export type {
 	DeliverStock,

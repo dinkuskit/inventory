@@ -23,7 +23,18 @@ import type {
 } from "../features/stock-transfer/index.ts";
 import type { ReservationRecord } from "../features/stock-reservation/index.ts";
 import type {
+	CheckoutHoldKind,
+	CheckoutHoldOwnerRecord,
+	CheckoutHoldSlotRecord,
+} from "../features/checkout-inventory/index.ts";
+import {
+	checkoutHoldOwnerFrom,
+	checkoutHoldSlotFrom,
+	createCheckoutHoldTables,
+} from "./checkout-hold-schema.ts";
+import type {
 	ActiveLocationBalanceSnapshot,
+	CheckoutHoldMutationCommit,
 	InventoryStore,
 	InventoryTransaction,
 	ListLocationsQuery,
@@ -46,9 +57,11 @@ import type {
 } from "./inventory-store.ts";
 
 const STORAGE_ROLE = "local-development-test-only";
-const SCHEMA_VERSION = "opening-balance-local/v11";
+const SCHEMA_VERSION = "opening-balance-local/v12";
 const EXPECTED_TABLES = [
 	"inventory_balances",
+	"inventory_checkout_hold_slots",
+	"inventory_checkout_holds",
 	"inventory_command_results",
 	"inventory_locations",
 	"inventory_opening_balance_confirmations",
@@ -372,6 +385,68 @@ class SqliteInventoryTransaction implements InventoryTransaction {
 				          reservation_id LIMIT 1`,
 				)
 				.get(this.#poolId, orderLineKey) as DatabaseRow | undefined,
+		);
+	}
+
+	getCheckoutHoldOwner(
+		siteId: string,
+		orderId: string,
+		holdKind: CheckoutHoldKind,
+	): CheckoutHoldOwnerRecord | null {
+		return checkoutHoldOwnerFrom(
+			this.#database
+				.prepare(
+					`SELECT pool_id, site_id, order_id, hold_kind, current_generation,
+					        hold_ref, attempt_id, operation_key, linked_operation_id,
+					        status, release_obligated, version, updated_at
+					 FROM inventory_checkout_holds
+					 WHERE pool_id = ? AND site_id = ? AND order_id = ? AND hold_kind = ?`,
+				)
+				.get(this.#poolId, siteId, orderId, holdKind) as
+				| DatabaseRow
+				| undefined,
+		);
+	}
+
+	getCheckoutHoldSlot(
+		siteId: string,
+		orderId: string,
+		holdKind: CheckoutHoldKind,
+		generation: number,
+	): CheckoutHoldSlotRecord | null {
+		return checkoutHoldSlotFrom(
+			this.#database
+				.prepare(
+					`SELECT pool_id, site_id, order_id, hold_kind, generation,
+					        hold_ref, attempt_id, linked_operation_id,
+					        pin_operation_key, release_operation_key,
+					        consume_operation_key, status, pin_receipt_json,
+					        terminal_receipt_json
+					 FROM inventory_checkout_hold_slots
+					 WHERE pool_id = ? AND site_id = ? AND order_id = ? AND hold_kind = ? AND generation = ?`,
+				)
+				.get(this.#poolId, siteId, orderId, holdKind, generation) as
+				| DatabaseRow
+				| undefined,
+		);
+	}
+
+	getCheckoutHoldOwnerByLinkedOperationId(
+		siteId: string,
+		linkedOperationId: string,
+	): CheckoutHoldOwnerRecord | null {
+		return checkoutHoldOwnerFrom(
+			this.#database
+				.prepare(
+					`SELECT pool_id, site_id, order_id, hold_kind, current_generation,
+					        hold_ref, attempt_id, operation_key, linked_operation_id,
+					        status, release_obligated, version, updated_at
+					 FROM inventory_checkout_holds
+					 WHERE pool_id = ? AND site_id = ? AND linked_operation_id = ?`,
+				)
+				.get(this.#poolId, siteId, linkedOperationId) as
+				| DatabaseRow
+				| undefined,
 		);
 	}
 
@@ -982,6 +1057,128 @@ class SqliteInventoryTransaction implements InventoryTransaction {
 		).run(input.receipt.receiptId, input.commandId, JSON.stringify(input.receipt));
 		this.storeCommandResult(input);
 	}
+
+	commitCheckoutHoldMutation(input: CheckoutHoldMutationCommit): void {
+		if (input.slot.poolId !== this.#poolId) {
+			throw new Error("A transaction cannot cross inventory pools.");
+		}
+		if (input.reservationBatch !== undefined) {
+			this.commitStockReservationBatch(input.reservationBatch);
+		}
+		if (input.owner !== null) {
+			if (input.owner.poolId !== this.#poolId) {
+				throw new Error("A transaction cannot cross inventory pools.");
+			}
+			if (input.previousOwner === null) {
+				this.#database.prepare(
+					`INSERT INTO inventory_checkout_holds (
+						pool_id, site_id, order_id, hold_kind, current_generation,
+						hold_ref, attempt_id, operation_key, linked_operation_id,
+						status, release_obligated, version, updated_at
+					) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				).run(
+					input.owner.poolId,
+					input.owner.siteId,
+					input.owner.orderId,
+					input.owner.holdKind,
+					input.owner.currentGeneration,
+					input.owner.holdRef,
+					input.owner.attemptId,
+					input.owner.operationKey,
+					input.owner.linkedOperationId,
+					input.owner.status,
+					input.owner.releaseObligated ? 1 : 0,
+					input.owner.version,
+					input.owner.updatedAt,
+				);
+			} else {
+				const updated = this.#database.prepare(
+					`UPDATE inventory_checkout_holds
+					 SET current_generation = ?, hold_ref = ?, attempt_id = ?,
+					     operation_key = ?, linked_operation_id = ?, status = ?,
+					     release_obligated = ?, version = ?, updated_at = ?
+					 WHERE pool_id = ? AND site_id = ? AND order_id = ?
+					   AND hold_kind = ? AND version = ?`,
+				).run(
+					input.owner.currentGeneration,
+					input.owner.holdRef,
+					input.owner.attemptId,
+					input.owner.operationKey,
+					input.owner.linkedOperationId,
+					input.owner.status,
+					input.owner.releaseObligated ? 1 : 0,
+					input.owner.version,
+					input.owner.updatedAt,
+					input.owner.poolId,
+					input.owner.siteId,
+					input.owner.orderId,
+					input.owner.holdKind,
+					input.previousOwner.version,
+				);
+				if (Number(updated.changes) !== 1) {
+					throw new Error("Checkout hold ownership update lost its target row.");
+				}
+			}
+		}
+		if (input.previousSlot === null) {
+			this.#database.prepare(
+				`INSERT INTO inventory_checkout_hold_slots (
+					pool_id, site_id, order_id, hold_kind, generation, hold_ref,
+					attempt_id, linked_operation_id, pin_operation_key,
+					release_operation_key, consume_operation_key, status,
+					pin_receipt_json, terminal_receipt_json
+				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			).run(
+				input.slot.poolId,
+				input.slot.siteId,
+				input.slot.orderId,
+				input.slot.holdKind,
+				input.slot.generation,
+				input.slot.holdRef,
+				input.slot.attemptId,
+				input.slot.linkedOperationId,
+				input.slot.pinOperationKey,
+				input.slot.releaseOperationKey,
+				input.slot.consumeOperationKey,
+				input.slot.status,
+				input.slot.pinReceipt ? JSON.stringify(input.slot.pinReceipt) : null,
+				input.slot.terminalReceipt
+					? JSON.stringify(input.slot.terminalReceipt)
+					: null,
+			);
+		} else {
+			const updated = this.#database.prepare(
+				`UPDATE inventory_checkout_hold_slots
+				 SET hold_ref = ?, attempt_id = ?, linked_operation_id = ?,
+				     pin_operation_key = ?, release_operation_key = ?,
+				     consume_operation_key = ?, status = ?, pin_receipt_json = ?,
+				     terminal_receipt_json = ?
+				 WHERE pool_id = ? AND site_id = ? AND order_id = ?
+				   AND hold_kind = ? AND generation = ? AND status = ?`,
+			).run(
+				input.slot.holdRef,
+				input.slot.attemptId,
+				input.slot.linkedOperationId,
+				input.slot.pinOperationKey,
+				input.slot.releaseOperationKey,
+				input.slot.consumeOperationKey,
+				input.slot.status,
+				input.slot.pinReceipt ? JSON.stringify(input.slot.pinReceipt) : null,
+				input.slot.terminalReceipt
+					? JSON.stringify(input.slot.terminalReceipt)
+					: null,
+				input.slot.poolId,
+				input.slot.siteId,
+				input.slot.orderId,
+				input.slot.holdKind,
+				input.slot.generation,
+				input.previousSlot.status,
+			);
+			if (Number(updated.changes) !== 1) {
+				throw new Error("Checkout hold slot update lost its target row.");
+			}
+		}
+	}
 }
 
 export class LocalSqliteTestInventoryStore implements InventoryStore {
@@ -1102,6 +1299,7 @@ export class LocalSqliteTestInventoryStore implements InventoryStore {
 			) STRICT;
 			`);
 				ensureReceiptHistoryIndexes((statement) => database.exec(statement));
+				createCheckoutHoldTables((statement) => database.exec(statement));
 				const metadata = database.prepare(
 					`INSERT INTO inventory_storage_metadata (key, value)
 			 VALUES (?, ?)`,
