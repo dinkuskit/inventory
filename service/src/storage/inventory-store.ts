@@ -34,6 +34,11 @@ import type {
 	StockReservationReceiptV2,
 	StockReservationResult,
 } from "../features/stock-reservation/index.ts";
+import type {
+	CheckoutHoldKind,
+	CheckoutHoldOwnerRecord,
+	CheckoutHoldSlotRecord,
+} from "../features/checkout-inventory/index.ts";
 
 export type StoredCommandResult<
 	TResult extends InventoryCommandResult = InventoryCommandResult,
@@ -117,6 +122,14 @@ export type StockReservationBatchCommit = Readonly<{
 	}>[];
 	receipt: InventoryReceiptV2;
 	result: InventoryCommandResult;
+}>;
+
+export type CheckoutHoldMutationCommit = Readonly<{
+	previousOwner: CheckoutHoldOwnerRecord | null;
+	owner: CheckoutHoldOwnerRecord | null;
+	previousSlot: CheckoutHoldSlotRecord | null;
+	slot: CheckoutHoldSlotRecord;
+	reservationBatch?: StockReservationBatchCommit;
 }>;
 
 export type StoredOpeningBalanceConfirmation = Readonly<{
@@ -230,6 +243,21 @@ export interface InventoryTransaction {
 	getReservationByOrderLineKey(
 		orderLineKey: string,
 	): ReservationRecord | null;
+	getCheckoutHoldOwner(
+		siteId: string,
+		orderId: string,
+		holdKind: CheckoutHoldKind,
+	): CheckoutHoldOwnerRecord | null;
+	getCheckoutHoldSlot(
+		siteId: string,
+		orderId: string,
+		holdKind: CheckoutHoldKind,
+		generation: number,
+	): CheckoutHoldSlotRecord | null;
+	getCheckoutHoldOwnerByLinkedOperationId(
+		siteId: string,
+		linkedOperationId: string,
+	): CheckoutHoldOwnerRecord | null;
 	getLocation(locationId: string): LocationRecord | null;
 	getLocationByNameKey(nameKey: string): LocationRecord | null;
 	listLocationBalanceBlockers(
@@ -264,6 +292,7 @@ export interface InventoryTransaction {
 	commitStockTransfer(input: StockTransferCommit): void;
 	commitStockReservation(input: StockReservationCommit): void;
 	commitStockReservationBatch(input: StockReservationBatchCommit): void;
+	commitCheckoutHoldMutation(input: CheckoutHoldMutationCommit): void;
 }
 
 export interface InventoryStore {

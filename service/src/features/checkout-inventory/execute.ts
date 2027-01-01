@@ -773,6 +773,7 @@ export function createReserveCheckoutBasket(
 
 export function createReleaseCheckoutBasket(
 	dependencies: CheckoutInventoryDependencies,
+	options?: { unlinkedOnly: true },
 ): ReleaseCheckoutBasket {
 	const configured = requireDependencies(dependencies);
 	return async (requestInput, executionInput) => {
@@ -782,16 +783,15 @@ export function createReleaseCheckoutBasket(
 			executionInput,
 		);
 		const commandDigest = await digestCheckoutStockRequest(request, siteId);
-		return dependencies.store.runTransaction(configured.poolId, (transaction) =>
-			evaluateRelease(
-				transaction,
-				request,
-				principal,
-				siteId,
-				commandDigest,
-				dependencies,
-			),
-		);
+		return dependencies.store.runTransaction(configured.poolId, (transaction) => {
+			// A reserve can succeed before its pin is fenced. Allow compensation
+			// only if a concurrent pin has not taken ownership in the meantime.
+			if (options?.unlinkedOnly) {
+				const owner = transaction.getCheckoutHoldOwnerByLinkedOperationId(siteId, request.operationId);
+				if (owner && owner.status !== "released") throw new Error("USE_GENERATION_FENCED_RELEASE");
+			}
+			return evaluateRelease(transaction, request, principal, siteId, commandDigest, dependencies);
+		});
 	};
 }
 

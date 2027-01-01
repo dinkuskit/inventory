@@ -62,7 +62,19 @@ import {
 	type StockTransferCommandV1,
 	type StockTransferResult,
 } from "../features/stock-transfer/index.ts";
-import { checkoutTicketSiteId } from "../features/checkout-inventory/index.ts";
+import {
+	InvalidCheckoutHoldRequestError,
+	packCheckoutTickets,
+	createConsumeCheckoutHold,
+	createPinCheckoutHold,
+	createReleaseCheckoutHold,
+	negotiateCheckoutHoldCapabilities,
+	type CheckoutHoldCapabilitiesResponse,
+	type CheckoutHoldConsumeResult,
+	type CheckoutHoldExecution,
+	type CheckoutHoldPinResult,
+	type CheckoutHoldReleaseResult,
+} from "../features/checkout-inventory/index.ts";
 import { createCloudflareSqliteInventoryStore } from "../storage/cloudflare-sqlite-inventory-store.ts";
 import {
 	initializeCloudflareInventorySchema,
@@ -280,24 +292,121 @@ export class InventoryPool extends DurableObject<InventoryWorkerEnv> {
 	 * cannot pack another site's tickets. Ownership is fixed at reserve time.
 	 */
 	async executeCheckoutTicketPack(
-		command: PackStockCommandV1 | PackAllStockCommandV1,
+		commandInput: PackStockCommandV1 | PackAllStockCommandV1,
 		execution: { principal: CommandPrincipal },
 	): Promise<StockReservationResult | { outcome: "unauthorized_ticket" }> {
 		const store = createCloudflareSqliteInventoryStore({
+			storage: this.ctx.storage, poolId: commandInput.context.poolId,
+		});
+		return packCheckoutTickets(store, commandInput, execution.principal);
+	}
+
+	async checkoutHoldCapabilities(
+		input: unknown = {},
+	): Promise<
+		| CheckoutHoldCapabilitiesResponse
+		| { ok: false; outcome: "rejected"; code: string; message: string }
+	> {
+		try {
+			return negotiateCheckoutHoldCapabilities(input);
+		} catch (error) {
+			if (error instanceof InvalidCheckoutHoldRequestError) {
+				return {
+					ok: false,
+					outcome: "rejected",
+					code: error.code,
+					message: error.message,
+				};
+			}
+			throw error;
+		}
+	}
+
+	async pinCheckoutHold(
+		poolId: string,
+		input: unknown,
+		execution: CheckoutHoldExecution,
+	): Promise<CheckoutHoldPinResult> {
+		const store = createCloudflareSqliteInventoryStore({
 			storage: this.ctx.storage,
-			poolId: command.context.poolId,
+			poolId,
 		});
-		const ticketIds = command.type === "stock.pack"
-			? [command.payload.reservationId]
-			: command.payload.reservationIds;
-		const foreign = await store.runTransaction(command.context.poolId, (transaction) => {
-			const owners = new Map();
-			return ticketIds.some(
-				(ticketId) => checkoutTicketSiteId(transaction, ticketId, owners) !== command.context.siteId,
-			);
+		try {
+			return await createPinCheckoutHold({
+				store,
+				poolId,
+				now: () => new Date(),
+				createReceiptId: () => crypto.randomUUID(),
+			})(input, execution);
+		} catch (error) {
+			if (error instanceof InvalidCheckoutHoldRequestError) {
+				return {
+					ok: false,
+					outcome: "rejected",
+					code: error.code,
+					message: error.message,
+				};
+			}
+			throw error;
+		}
+	}
+
+	async releaseCheckoutHold(
+		poolId: string,
+		input: unknown,
+		execution: CheckoutHoldExecution,
+	): Promise<CheckoutHoldReleaseResult> {
+		const store = createCloudflareSqliteInventoryStore({
+			storage: this.ctx.storage,
+			poolId,
 		});
-		if (foreign) return { outcome: "unauthorized_ticket" };
-		return this.executeStockPack(command, execution);
+		try {
+			return await createReleaseCheckoutHold({
+				store,
+				poolId,
+				now: () => new Date(),
+				createReceiptId: () => crypto.randomUUID(),
+			})(input, execution);
+		} catch (error) {
+			if (error instanceof InvalidCheckoutHoldRequestError) {
+				return {
+					ok: false,
+					outcome: "rejected",
+					code: error.code,
+					message: error.message,
+				};
+			}
+			throw error;
+		}
+	}
+
+	async consumeCheckoutHold(
+		poolId: string,
+		input: unknown,
+		execution: CheckoutHoldExecution,
+	): Promise<CheckoutHoldConsumeResult> {
+		const store = createCloudflareSqliteInventoryStore({
+			storage: this.ctx.storage,
+			poolId,
+		});
+		try {
+			return await createConsumeCheckoutHold({
+				store,
+				poolId,
+				now: () => new Date(),
+				createReceiptId: () => crypto.randomUUID(),
+			})(input, execution);
+		} catch (error) {
+			if (error instanceof InvalidCheckoutHoldRequestError) {
+				return {
+					ok: false,
+					outcome: "rejected",
+					code: error.code,
+					message: error.message,
+				};
+			}
+			throw error;
+		}
 	}
 
 	async executeStockTransfer(

@@ -45,8 +45,8 @@ corruption, not malicious forgery. Use only a trusted backup.
    Worker Inventory** is irreversible. It seals any pending movement, freezes
    the dataset and advances its epoch in the same root revision change.
 2. Copy the frozen handoff parts. They can be exported again while frozen.
-   Import into the managed engine separately. This repository change does
-   not supply the Host importer or activate checkout.
+   Import all parts together through the [Store Worker RPC](checkout-compatibility.md).
+   The Host must wire and authorize that integration separately.
 3. Paste the trusted Host receipt to switch to read-only status. Confirm the
    timestamp, generation and workbench. No local balance is shown as live.
 

@@ -126,7 +126,7 @@ it("widens a populated each-only v9 registry once, preserving command, identity,
 		expect((await stock(skuId, source)).onHand).toEqual({ value: "4", unit: "each" });
 		expect((await api.registerManagedSku(register("NEW", "kg"), execution)).outcome).toBe("registered");
 		initializeCloudflareInventorySchema(storage);
-		expect(sql("SELECT version FROM inventory_schema_migrations")).toEqual([{ version: 9 }]);
+		expect(sql("SELECT version FROM inventory_schema_migrations")).toEqual([{ version: 10 }]);
 		expect((await api.listManagedSkus({ poolId })).map(s => s.unit).sort()).toEqual(["each", "kg"]);
 	});
 });
