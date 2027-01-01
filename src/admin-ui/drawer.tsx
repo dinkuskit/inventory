@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Banner, Button, Input, LayerCard, Select, Tabs, Text } from "@cloudflare/kumo";
+import { Dialog } from "@cloudflare/kumo/primitives/dialog";
+import { useEffect, useState, type ReactNode } from "react";
 import { compareExactDecimal, subtractExactDecimal } from "../../service/src/domain/exact-decimal.ts";
 import {
 	DEFAULT_UNIT, UNIT_OPTIONS, countDelta, quantity, shopperLabel, unitLabel,
@@ -7,13 +9,14 @@ import {
 } from "../../service/src/admin-contract/index.ts";
 import type { Conflict, Send } from "./use-admin.ts";
 
+const displayModes = { low: "Only when low", always: "Always show count", never: "Never show count" } satisfies Record<DisplaySettings["mode"], string>;
+
 function DisplayFields({ value, change }: { value: DisplaySettings; change: (settings: DisplaySettings) => void }) {
 	return <div className="dk-line">
-		<label>Storefront display<select value={value.mode} onChange={e => change({ ...value, mode: e.target.value as DisplaySettings["mode"] })}>
-			<option value="low">Only when low</option><option value="always">Always show count</option><option value="never">Never show count</option>
-		</select></label>
-		<label>Low ≤<input type="number" required min="0" step="any" value={Number.isNaN(value.lowStockThreshold) ? "" : value.lowStockThreshold}
-			onChange={e => change({ ...value, lowStockThreshold: e.target.valueAsNumber })} /></label>
+		<Select label="Storefront display" value={value.mode} items={displayModes}
+			onValueChange={mode => { if (mode) change({ ...value, mode }); }} />
+		<Input label="Low ≤" type="number" required min="0" step="any" value={Number.isNaN(value.lowStockThreshold) ? "" : value.lowStockThreshold}
+			onChange={e => change({ ...value, lowStockThreshold: e.target.valueAsNumber })} />
 	</div>;
 }
 
@@ -26,7 +29,6 @@ type DrawerProps = {
 };
 
 export function Drawer({ row, client, send, busy, onClose, notice, conflict }: DrawerProps) {
-	const dialog = useRef<HTMLDialogElement>(null);
 	const [mode, setMode] = useState(0);
 	const [menu, setMenu] = useState(false);
 	const [confirm, setConfirm] = useState(false);
@@ -39,11 +41,6 @@ export function Drawer({ row, client, send, busy, onClose, notice, conflict }: D
 	const [history, setHistory] = useState<InventoryReceiptDto[]>([]);
 	const [historyError, setHistoryError] = useState(false);
 	const { skuId } = row;
-	useEffect(() => {
-		const node = dialog.current!;
-		node.showModal();
-		return () => node.close();
-	}, []);
 	useEffect(() => {
 		if (!skuId) return;
 		let live = true;
@@ -86,58 +83,58 @@ export function Drawer({ row, client, send, busy, onClose, notice, conflict }: D
 	const retry = history.find(r => r.receiptId === retryId && !r.reverted);
 	const blocked = retry && compareExactDecimal(subtractExactDecimal(retry.offSale ? row.quarantine : row.onHand, retry.delta),
 		retry.offSale ? "0" : row.reserved) < 0;
-	return <dialog className="dk-drawer" ref={dialog} aria-label={row.displayName} onCancel={onClose}
-		onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
-		<div className="dk-panel">
-			<header className="dk-line"><div><small>{row.sku}</small><h2>{skuId ? row.displayName : "Track SKU"}</h2></div>
-				{skuId && <button aria-label="More actions" aria-expanded={menu} onClick={() => setMenu(!menu)}>⋯</button>}
-				<button aria-label="Close" onClick={onClose}>×</button>
-				{menu && <div className="dk-menu">
-					<button onClick={() => choose(2)}>{modes[2]}</button>
-					<button disabled={positive(row.reserved)} onClick={() => { setMenu(false); setConfirm(true); }}>Untrack SKU</button>
-					{positive(row.reserved) && <small>Release all holds before untracking.</small>}
-				</div>}
+	return <Dialog.Root open onOpenChange={open => { if (!open) onClose(); }}><Dialog.Portal>
+		<Dialog.Backdrop className="dk-backdrop" />
+		<Dialog.Popup className="dk-inv dk-drawer" aria-label={row.displayName}>
+			<header className="dk-line"><div><Text variant="secondary" size="sm">{row.sku}</Text>
+				<Text variant="heading" size="lg" as="h2">{skuId ? row.displayName : "Track SKU"}</Text></div>
+				{skuId && <Button variant="ghost" shape="square" aria-label="More actions" aria-expanded={menu} onClick={() => setMenu(!menu)}>⋯</Button>}
+				<Button variant="ghost" shape="square" aria-label="Close" onClick={onClose}>×</Button>
+				{menu && <LayerCard className="dk-menu">
+					<Button variant="ghost" onClick={() => choose(2)}>{modes[2]}</Button>
+					<Button variant="ghost" disabled={positive(row.reserved)} onClick={() => { setMenu(false); setConfirm(true); }}>Untrack SKU</Button>
+					{positive(row.reserved) && <Text variant="secondary" size="sm">Release all holds before untracking.</Text>}
+				</LayerCard>}
 			</header>
 			{skuId && <div className="dk-equation"><strong>{row.available} available</strong> · {row.onHand} on hand · {row.reserved} held
-				{positive(row.quarantine) && <small>{row.quarantine} off-sale</small>}</div>}
+				{positive(row.quarantine) && ` · ${row.quarantine} off-sale`}</div>}
 			{notice}
-			{retry && <div className="dk-line">{blocked ? "Cannot revert below held stock." :
-				<button disabled={busy} onClick={() => revert(retry.receiptId)}>Confirm revert</button>}</div>}
+			{retry && (blocked ? <Banner variant="alert" size="sm" description="Cannot revert below held stock." /> :
+				<div><Button disabled={busy} onClick={() => revert(retry.receiptId)}>Confirm revert</Button></div>)}
 			<fieldset disabled={busy}>
-				{confirm && <section><p>Stop tracking {row.sku}? Counts will be archived. Receipts will be kept.</p>
-					<button disabled={positive(row.reserved)} onClick={() => void send({ action: "untrack", input: versioned() }).then(ok => { if (ok) onClose(); })}>Confirm untrack</button>
-					<button onClick={() => setConfirm(false)}>Cancel</button></section>}
-				{skuId && <div className="dk-tabs">{modes.slice(0, 2).map((name, i) =>
-					<button key={name} aria-pressed={mode === i} onClick={() => choose(i)}>{name}</button>)}</div>}
+				{confirm && <section><Text>Stop tracking {row.sku}? Counts will be archived. Receipts will be kept.</Text>
+					<div className="dk-line"><Button variant="destructive" disabled={positive(row.reserved)} onClick={() => void send({ action: "untrack", input: versioned() }).then(ok => { if (ok) onClose(); })}>Confirm untrack</Button>
+						<Button onClick={() => setConfirm(false)}>Cancel</Button></div></section>}
+				{skuId && <Tabs value={String(mode)} onValueChange={value => choose(Number(value))}
+					tabs={modes.slice(0, 2).map((label, i) => ({ value: String(i), label }))} />}
 				<form onSubmit={event => { event.preventDefault(); void submit(); }}>
-					{!skuId && <label>Stock unit<select value={unit} onChange={e => setUnit(e.target.value as Unit)}>
-						{UNIT_OPTIONS.map(u => <option key={u} value={u}>{unitLabel(u)}</option>)}
-					</select></label>}
-					<label>{!skuId ? "Opening count" : ["Adjustment", "Physical count", "Returned (off-sale)"][mode]}
-						{skuId && ` (${unitLabel(row.unit)})`}<input required inputMode="decimal" value={value} onChange={e => setValue(e.target.value)} /></label>
+					{!skuId && <Select label="Stock unit" value={unit} onValueChange={next => { if (next) setUnit(next); }}
+						items={UNIT_OPTIONS.map(u => ({ value: u, label: unitLabel(u) }))} />}
+					<Input label={`${!skuId ? "Opening count" : ["Adjustment", "Physical count", "Returned (off-sale)"][mode]}${skuId ? ` (${unitLabel(row.unit)})` : ""}`}
+						required inputMode="decimal" value={value} onChange={e => setValue(e.target.value)} />
 					{!skuId && <DisplayFields value={display} change={setDisplay} />}
-					<label>Note (optional)<input maxLength={500} value={note} onChange={e => setNote(e.target.value)} /></label>
-					{error && <div role="alert">{error}</div>}
-					<button className="dk-primary">{!skuId ? "Track SKU" : ["Apply adjustment", "Save count", "Log return"][mode]}</button>
+					<Input label="Note" required={false} maxLength={500} value={note} onChange={e => setNote(e.target.value)} />
+					{error && <Banner role="alert" variant="error" size="sm" description={error} />}
+					<Button type="submit" variant="primary">{!skuId ? "Track SKU" : ["Apply adjustment", "Save count", "Log return"][mode]}</Button>
 				</form>
-				{skuId && <section><h3>Storefront display</h3>
+				{skuId && <section><Text variant="heading" as="h3">Storefront display</Text>
 					{editing ? <form onSubmit={event => {
 						event.preventDefault();
 						void send({ action: "setDisplay", input: { ...versioned(), display } }).then(ok => { if (ok) setEditing(false); });
-					}}><DisplayFields value={display} change={setDisplay} /><button>Save</button></form> :
-					<div className="dk-line"><span>Shopper sees: “{shopperLabel(row.available, row.display)}” · Low ≤ {row.display.lowStockThreshold}</span>
-						<button onClick={() => { setDisplay(row.display); setEditing(true); }}>Edit</button></div>}
+					}}><DisplayFields value={display} change={setDisplay} /><Button type="submit">Save</Button></form> :
+					<div className="dk-line"><Text>Shopper sees: “{shopperLabel(row.available, row.display)}” · Low ≤ {row.display.lowStockThreshold}</Text>
+						<Button size="sm" onClick={() => { setDisplay(row.display); setEditing(true); }}>Edit</Button></div>}
 				</section>}
-				{skuId && <section><h3>Receipt history</h3>
-					{historyError ? <p>History unavailable.</p> : history.map(receipt => <div className="dk-line dk-receipt" key={`${receipt.receiptId}:${receipt.offSale}`}>
-						<div>{receipt.note || receipt.type} {receipt.offSale && "· off-sale"}
-							<small>{new Date(receipt.committedAt).toLocaleString()} · {receipt.receiptId}</small></div>
+				{skuId && <section><Text variant="heading" as="h3">Receipt history</Text>
+					{historyError ? <Text variant="secondary">History unavailable.</Text> : history.map(receipt => <div className="dk-line dk-receipt" key={`${receipt.receiptId}:${receipt.offSale}`}>
+						<div><Text>{receipt.note || receipt.type} {receipt.offSale && "· off-sale"}</Text>
+							<Text variant="secondary" size="sm">{new Date(receipt.committedAt).toLocaleString()} · {receipt.receiptId}</Text></div>
 						<b>{positive(receipt.delta) ? "+" : ""}{receipt.delta}</b>
-						{receipt.reverted ? <small>Reverted</small> : receipt.reversible && receipt.receiptId !== retryId &&
-							<button onClick={() => revert(receipt.receiptId)}>Revert</button>}
+						{receipt.reverted ? <Text as="span" variant="secondary" size="sm">Reverted</Text> : receipt.reversible && receipt.receiptId !== retryId &&
+							<Button size="sm" onClick={() => revert(receipt.receiptId)}>Revert</Button>}
 					</div>)}
 				</section>}
 			</fieldset>
-		</div>
-	</dialog>;
+		</Dialog.Popup>
+	</Dialog.Portal></Dialog.Root>;
 }

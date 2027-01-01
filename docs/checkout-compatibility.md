@@ -1,11 +1,71 @@
 # Can checkout reserve stock?
 
-**The Template Store starter cannot reserve stock through Inventory yet.**
+**The Standalone Stock Tracker cannot reserve stock.** The current Registry
+build exposes only private Block Kit administration. It has no Connect, hold,
+release, consume or public proof routes. Checkout-Managed Inventory requires
+the Store Worker's SQLite Durable Object, wired separately. A frozen export
+or delegation receipt does not install that integration. See [handoff](standalone.md).
+
+## Checkout-Managed Inventory (Alternative 2)
+
+Re-export `InventoryPool` from `@dinkuskit/inventory/store-worker` in the
+Store Worker. Use a SQLite Durable Object namespace and one named stub
+(`getByName(poolId)`). The [RPC entry](../service/src/cloudflare/store-worker.ts)
+uses trusted `INVENTORY_STORE` configuration, not request routing:
+
+- `storeId` is the exact configured site origin; `siteId` and `poolId` bind
+  the writer. `locationId` is the one fulfillment source, not aggregate stock.
+  Import maps one-based location and SKU IDs to `location_1`, `sku_1`, etc.
+  `returnsId` must be distinct. The admin workbench needs a separate active
+  returns location; do not silently treat a selling location as returns.
+- Authorize the administrator and verify CSRF before import or `admin` RPC.
+  Pass **all** frozen parts in order to `importHandoff(parts)` in one call.
+  The [validator](../service/src/features/local-store/handoff.ts) checks
+  headers, checksums, counts and locations, then replays facts with exact
+  decimal arithmetic. A checksum is not proof of origin: accept only trusted
+  exports. The whole bundle must fit a Worker RPC and memory budget.
+- [Activation](../service/src/cloudflare/handoff.ts) writes the catalog,
+  balances, original parts and authority in one `transactionSync`. A null
+  balance has no count history; a recorded zero does. Existing ledgers are
+  not overwritten. Identical retries return the saved receipt, even after
+  stock changes. A changed bundle conflicts. Return that receipt unchanged
+  to the offline tracker to finish delegation.
+- Save the receipt as the `StoreAuthority` argument to subsequent RPCs.
+  Inactive, uninitialized and stale writers fail closed. **Authority generation
+  is not checkout generation.** A checkout retry keeps its order generation,
+  operation identity, binding and contents. Never fail over to the plugin.
+
+### Hold protocol
+
+`checkoutHoldCapabilities` negotiates protocol and hold-ref version 1.
+`reserveCheckoutBasket` reserves all requirements or rejects the whole
+basket. `pinCheckoutHold` links the reservation via `linkedOperationId`.
+`releaseCheckoutHold` restores linked stock or records a durable `not-held`
+receipt fencing any later pin of that `(orderId, generation, kind)`. If a
+reserve succeeded but its pin was fenced, use `releaseCheckoutBasket` with
+that original request; it cannot bypass a live or consumed hold.
+
+A newer pin cannot supersede unresolved release obligations. Stale releases
+reject with `STALE_GENERATION`; `consumeCheckoutHold` prevents cancellation
+with `ALREADY_CONSUMED`. `executeCheckoutTicketPack` checks ticket ownership
+and packs and consumes linked holds in the **same** SQLite transaction.
+These operations use v10 hold ownership and slot tables, not a Registry HTTP
+route. The historical hosted service is a separate compatibility lane; it is
+not a second writer or a fallback for a Store Worker.
+
+[Packaged workerd tests](../tests/workflows/store-worker.test.mjs) cover a
+real freeze/import/delegate round trip, 100 contenders for one unit,
+overlapping 8/16-line baskets, and forced rollback during activation and
+packing. These are local tests, not a deployed Host or Template Store checkout.
+
+## Historical starter review (29 December 2026)
+
+At the revisions below the Template Store starter could not reserve stock.
 Commerce can use a product’s manual stock status. Inventory can reserve a
 whole basket locally. Installing the Inventory plugin does not connect those
 two paths.
 
-## What the storefront shows
+### What the storefront showed
 
 | Configuration | What happens |
 | --- | --- |
@@ -20,7 +80,7 @@ Reserving the last unit at checkout takes availability to zero. Packing
 subtracts one from both on-hand and reserved stock, so availability stays
 at zero. Delivery changes the ticket status only.
 
-## Where the connection stops
+### Where the connection stopped
 
 1. **Storefront.** Template Store’s [demo][demo] uses an in-memory store
    and pins Inventory at `11c317bf`. The [starter archive check][archive]
@@ -33,7 +93,7 @@ at zero. Delivery changes the ticket status only.
    It cannot create the initial reservation.
 3. **Hold coordination.** [Host][host] checks a mounted Inventory plugin
    for private `POST holds/pin` and `POST holds/release` routes. These act
-   on a hold reference. The [plugin][routes] exposes only `admin` and
+   on a hold reference. The [then-current plugin][routes] exposed only `admin` and
    `GET store-proof`. When Host detects the plugin without those routes,
    it reports `inventory:holds/pin+release`, sets `inventoryHolds` and
    Commerce’s `pinnedHolds` to false, and prevents replacing a checkout
@@ -76,9 +136,8 @@ Commerce, Payments and Inventory checkout.
 
 ## Next integration test
 
-First agree how Inventory will expose [reserve and release][adapter] to
-[Commerce][checkout] and how Host will pin and release existing holds.
-Then exercise one local `workerd` or Miniflare checkout with
+Wire [Commerce][checkout] and Host to the Store Worker RPC port, not a
+Registry plugin handshake. Exercise one local `workerd` or Miniflare checkout with
 `InventoryPool`, `createInstalledCheckoutHandlers`, the library build and
 a payment stub. Prove that only one shopper can reserve the last unit and
 that cancellation restores it exactly once. Recheck the routes and released

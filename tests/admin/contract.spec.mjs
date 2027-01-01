@@ -7,6 +7,9 @@ import {
 } from "@dinkuskit/inventory/admin-contract";
 import { MANAGED_SKU_UNITS } from "../../service/src/features/managed-sku/index.ts";
 
+/** Supplied by the host, sorted; the pure contract may import none of them. */
+const hostPackages = ["@cloudflare/kumo", "@cloudflare/kumo/primitives/dialog", "react", "react/jsx-runtime"];
+
 it("uses the canonical ledger choices with an explicit Unit default", () => {
 	expect(UNIT_OPTIONS).toEqual(["each", "g", "kg", "oz", "lb", "ml", "fl_oz", "l"]);
 	expect(UNIT_OPTIONS).toEqual(MANAGED_SKU_UNITS);
@@ -39,7 +42,7 @@ it("computes exact pack-to-unit conversion and rejects invalid pack inputs", () 
 	expect(() => packQuantity("2", "1.5", "each")).toThrow(/whole units/i);
 });
 
-it("allows only React, portable sources and the pure decimal kernel, including type-only imports", async () => {
+it("allows only React, Kumo, portable sources and the pure decimal kernel, including type-only imports", async () => {
 	const allowed = /^(?:src\/admin-ui\/|service\/src\/admin-contract\/|service\/src\/domain\/exact-decimal\.ts$)/u;
 	for (const directory of ["service/src/admin-contract", "src/admin-ui"]) {
 		for (const name of readdirSync(directory, { recursive: true })) {
@@ -47,7 +50,7 @@ it("allows only React, portable sources and the pure decimal kernel, including t
 			const file = join(directory, name);
 			const code = readFileSync(file, "utf8");
 			for (const [, path] of code.matchAll(/(?:\bfrom\s*|\b(?:import|require)\s*\(?\s*)["']([^"']+)["']/gu)) {
-				if (path === "react" && directory === "src/admin-ui") continue;
+				if (directory === "src/admin-ui" && hostPackages.includes(path)) continue;
 				expect(path.startsWith("."), path).toBe(true);
 				const target = normalize(join(dirname(file), path));
 				expect(target).toMatch(allowed);
@@ -56,17 +59,17 @@ it("allows only React, portable sources and the pure decimal kernel, including t
 		}
 	}
 	const source = await build({ entryPoints: ["src/admin-ui/index.tsx"], platform: "browser", jsx: "automatic",
-		bundle: true, write: false, metafile: true, external: ["react"] });
+		bundle: true, write: false, metafile: true, external: hostPackages });
 	for (const input of Object.keys(source.metafile.inputs)) expect(input).toMatch(allowed);
 });
 
-it("publishes subpaths that share one contract and load only React", async () => {
+it("publishes subpaths that share one contract and load only the host's React and Kumo", async () => {
 	const packaged = await build({ entryPoints: ["@dinkuskit/inventory/admin-ui"], platform: "browser",
-		bundle: true, write: false, metafile: true, external: ["react", "react/jsx-runtime"] });
+		bundle: true, write: false, metafile: true, external: hostPackages });
 	expect(Object.keys(packaged.metafile.inputs).sort()).toEqual(["dist/admin-contract.mjs", "dist/admin-ui.mjs"]);
 	const ui = readFileSync("dist/admin-ui.mjs", "utf8");
 	const specifiers = [...ui.matchAll(/\bfrom\s*["']([^"']+)["']/gu)].map(([, path]) => path);
-	expect([...new Set(specifiers)].sort()).toEqual(["./admin-contract.mjs", "react", "react/jsx-runtime"]);
+	expect([...new Set(specifiers)].sort()).toEqual(["./admin-contract.mjs", ...hostPackages]);
 	expect(readFileSync("dist/admin-contract.mjs", "utf8")).not.toMatch(/\bfrom\s*["']/u);
 	expect(readFileSync("dist/admin-ui.d.mts", "utf8")).toContain("./admin-types/admin-ui/index.js");
 	expect(readFileSync("dist/admin-types/admin-ui/index.d.ts", "utf8")).toContain('"../admin-contract/index.js"');

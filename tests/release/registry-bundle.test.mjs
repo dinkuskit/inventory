@@ -45,3 +45,15 @@ test("the sandbox source graph refuses React and Kumo while ./admin-ui may use t
   assert.deepEqual(await sandbox({ "routes.ts": 'export { App as routes } from "./admin-ui/index.tsx";' }),
     ["src/admin-ui/index.tsx is JSX in the sandbox source graph", "src/admin-ui/index.tsx imports react", "src/admin-ui/index.tsx imports @cloudflare/kumo"]);
 });
+
+test("the built ./admin-ui imports the host's React and Kumo while dist/plugin.mjs has neither", async () => {
+  const ui = await readFile(join(root, "dist/admin-ui.mjs"), "utf8");
+  const imported = [...ui.matchAll(/^import .*?from "([^"]+)";$/gms)].map(([, specifier]) => specifier);
+  assert.ok(imported.includes("@cloudflare/kumo") && imported.includes("react"), imported.join(", "));
+  // Imported, not inlined: a second copy would not share the host's React or Kumo.
+  assert.doesNotMatch(ui, /node_modules\/(?:react|@cloudflare\/kumo)\/|react\.(?:transitional\.)?element/);
+  assert.deepEqual(findForbiddenRegistryCode(await readFile(join(root, "dist/plugin.mjs"), "utf8")), []);
+  const pkg = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
+  const host = JSON.parse(await readFile(join(root, "node_modules/@emdash-cms/admin/package.json"), "utf8"));
+  assert.equal(pkg.peerDependencies["@cloudflare/kumo"], host.dependencies["@cloudflare/kumo"], "match the Kumo EmDash Admin pins");
+});

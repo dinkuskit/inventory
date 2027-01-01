@@ -1,3 +1,4 @@
+import { Badge, Banner, Button, Checkbox, Input, LayerCard, Table, Text } from "@cloudflare/kumo";
 import { useState } from "react";
 import type { AdminLocationDto } from "../../service/src/admin-contract/index.ts";
 import type { Send } from "./use-admin.ts";
@@ -41,46 +42,42 @@ export function SettingsView({
 	}
 
 	return <section className="dk-section" aria-label="Inventory settings">
-		{supportsReceiving && <div className="dk-card">
-			<h3>Purchase Orders &amp; Receiving</h3>
-			<label className="dk-check">
-				<input type="checkbox" checked={poEnabled} disabled={poLocked} onChange={e => onTogglePo(e.target.checked)} />
-				<span>Enable Purchase Orders &amp; Receiving</span>
-			</label>
-			<small>Off by default for simple D2C stores. Turn on to unlock the Receiving tab for multi-SKU deliveries and pack-to-unit conversion.</small>
-		</div>}
-		{supportsLocations && <div className="dk-card">
-			<h3>Locations</h3>
-			<small>
+		{supportsReceiving && <LayerCard className="dk-card">
+			<Text variant="heading" as="h3">Purchase Orders &amp; Receiving</Text>
+			<Checkbox label="Enable Purchase Orders & Receiving" checked={poEnabled} disabled={poLocked} onCheckedChange={checked => onTogglePo(checked)} />
+			<Text variant="secondary" size="sm">Off by default for simple D2C stores. Turn on to unlock the Receiving tab for multi-SKU deliveries and pack-to-unit conversion.</Text>
+		</LayerCard>}
+		{supportsLocations && <LayerCard className="dk-card">
+			<Text variant="heading" as="h3">Locations</Text>
+			<Text variant="secondary" size="sm">
 				{activeCount >= 2
 					? `${activeCount} active locations — Multi-location Transfers tab is unlocked.`
 					: "Single-location store. Add a second active location to unlock the Transfers tab."}
-			</small>
+			</Text>
 			<form className="dk-inline-form" onSubmit={event => { event.preventDefault(); void addLocation(); }}>
-				<input aria-label="New location name" maxLength={120} disabled={busy} placeholder="Warehouse B" value={newName} onChange={e => setNewName(e.target.value)} />
-				<button className="dk-primary" disabled={busy}>+ Add location</button>
+				<Input aria-label="New location name" maxLength={120} disabled={busy} placeholder="Warehouse B" value={newName} onChange={e => setNewName(e.target.value)} />
+				<Button type="submit" variant="primary" disabled={busy}>+ Add location</Button>
 			</form>
-			{error && <div role="alert">{error}</div>}
-			{locationsError ? <div role="alert">{locationsError} {" "}
-				<button type="button" disabled={busy} onClick={onReload}>Retry</button>
-			</div> : <div className="dk-scroll"><table>
-				<thead><tr><th>Location</th><th>Status</th><th>Actions</th></tr></thead>
-				<tbody>{locations.map(loc => <tr key={loc.locationId}>
-					<td>{renamingId === loc.locationId ? <form className="dk-inline-form" onSubmit={e => { e.preventDefault(); void saveRename(loc.locationId); }}>
-						<input aria-label={`Rename ${loc.name}`} maxLength={120} disabled={busy} value={renameDraft} onChange={e => setRenameDraft(e.target.value)} />
-						<button className="dk-primary" disabled={busy}>Save</button>
-						<button type="button" onClick={() => setRenamingId(undefined)}>Cancel</button>
-					</form> : <><b>{loc.name}</b>{loc.primary && <span className="dk-pill">Primary</span>}</>}</td>
-					<td>{loc.status === "active" ? "Active" : "Archived"}</td>
-					<td><div className="dk-line">
-						{renamingId !== loc.locationId && <button disabled={busy} onClick={() => { setRenamingId(loc.locationId); setRenameDraft(loc.name); setError(""); }}>Rename</button>}
-						{loc.status === "active" ? <button disabled={busy || loc.primary}
-							onClick={() => void send({ action: "archiveLocation", input: { commandId: crypto.randomUUID(), locationId: loc.locationId } })}>Archive</button>
-							: <button disabled={busy}
-								onClick={() => void send({ action: "restoreLocation", input: { commandId: crypto.randomUUID(), locationId: loc.locationId } })}>Restore</button>}
-					</div></td>
-				</tr>)}</tbody>
-			</table></div>}
-		</div>}
+			{error && <Banner role="alert" variant="error" size="sm" description={error} />}
+			{locationsError ? <Banner role="alert" variant="error" size="sm" description={locationsError}
+				action={<Banner.Action disabled={busy} onClick={onReload}>Retry</Banner.Action>} /> : <div className="dk-scroll"><Table>
+				<Table.Header variant="compact"><Table.Row><Table.Head>Location</Table.Head><Table.Head>Status</Table.Head><Table.Head>Actions</Table.Head></Table.Row></Table.Header>
+				<Table.Body>{locations.map(loc => <Table.Row key={loc.locationId}>
+					<Table.Cell>{renamingId === loc.locationId ? <form className="dk-inline-form" onSubmit={e => { e.preventDefault(); void saveRename(loc.locationId); }}>
+						<Input size="sm" aria-label={`Rename ${loc.name}`} maxLength={120} disabled={busy} value={renameDraft} onChange={e => setRenameDraft(e.target.value)} />
+						<Button type="submit" size="sm" variant="primary" disabled={busy}>Save</Button>
+						<Button size="sm" onClick={() => setRenamingId(undefined)}>Cancel</Button>
+					</form> : <span className="dk-line"><b>{loc.name}</b>{loc.primary && <Badge variant="outline">Primary</Badge>}</span>}</Table.Cell>
+					<Table.Cell><Badge variant={loc.status === "active" ? "success" : "neutral"} appearance="dot">{loc.status === "active" ? "Active" : "Archived"}</Badge></Table.Cell>
+					<Table.Cell><div className="dk-line">
+						{renamingId !== loc.locationId && <Button size="sm" disabled={busy} onClick={() => { setRenamingId(loc.locationId); setRenameDraft(loc.name); setError(""); }}>Rename</Button>}
+						{loc.status === "active" ? <Button size="sm" disabled={busy || loc.primary}
+							onClick={() => void send({ action: "archiveLocation", input: { commandId: crypto.randomUUID(), locationId: loc.locationId } })}>Archive</Button>
+							: <Button size="sm" disabled={busy}
+								onClick={() => void send({ action: "restoreLocation", input: { commandId: crypto.randomUUID(), locationId: loc.locationId } })}>Restore</Button>}
+					</div></Table.Cell>
+				</Table.Row>)}</Table.Body>
+			</Table></div>}
+		</LayerCard>}
 	</section>;
 }

@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import {
 	DEFAULT_DISPLAY, DEFAULT_UNIT, InventoryError, UNIT_OPTIONS, countDelta, quantity, statusByCode,
 	type AdminCommand, type AdminLocationDto, type AdminTransferListQuery, type AdminTransferPageDto, type CatalogItem, type InventoryAdminClient,

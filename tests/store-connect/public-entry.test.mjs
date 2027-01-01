@@ -26,12 +26,12 @@ test("package root composes the store-connect public entry", async () => {
 	assert.equal(typeof createAccountConnections, "function");
 });
 
-test("plugin source uses host-attested user binding and public proof route", async () => {
+test("Registry surface requires host administration and has no Connect or public routes", async () => {
 	const source = await readFile(new URL("../../src/plugin.ts", import.meta.url), "utf8");
 	assert.match(source, /permission:\s*"plugins:manage"/);
-	assert.match(source, /requireBoundAdministrator/);
-	assert.match(source, /"store-proof"/);
-	assert.match(source, /public:\s*true/);
+	assert.match(source, /user\?\.id/);
+	const manifest = await readFile(new URL("../../emdash-plugin.jsonc", import.meta.url), "utf8");
+	assert.doesNotMatch(source + manifest, /store-proof|public:\s*true|network:request|dinkuskit\.com|connectionSession|react|@cloudflare\/kumo/i);
 	assert.doesNotMatch(source, /oauth\/device_authorization/);
 	assert.doesNotMatch(source, /device_code/);
 	void require;

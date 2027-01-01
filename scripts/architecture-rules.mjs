@@ -14,6 +14,7 @@ const FEATURE_IDS = [
 	"dinkus.hosted-onboarding",
 	"dinkus.store-connect",
 	"dinkus.local-store",
+	"dinkus.standalone-tracker",
 ];
 
 const FEATURE_STRUCTURE = new Map([
@@ -28,6 +29,7 @@ const FEATURE_STRUCTURE = new Map([
 	["dinkus.hosted-onboarding", "migrated feature"],
 	["dinkus.store-connect", "migrated feature"],
 	["dinkus.local-store", "migrated feature"],
+	["dinkus.standalone-tracker", "Registry plugin"],
 ]);
 
 const FEATURE_SHARED_DEPENDENCIES = new Map([
@@ -106,6 +108,11 @@ const REQUIRED_FILES = [
 	"scripts/architecture-rules.mjs",
 	"service/src/domain/exact-decimal.ts",
 	"service/src/features/local-store/index.ts",
+	"service/src/features/local-store/handoff.ts",
+	"service/src/cloudflare/handoff.ts",
+	"service/src/cloudflare/store-worker.ts",
+	"scripts/build-store-worker.mjs",
+	"tests/workflows/store-worker.test.mjs",
 	"service/src/features/managed-sku/domain.ts",
 	"service/src/features/managed-sku/index.ts",
 	"service/src/features/managed-sku/register.ts",
@@ -122,6 +129,9 @@ const REQUIRED_FILES = [
 	"service/src/features/stock-reservation/index.ts",
 	"service/src/features/checkout-inventory/domain.ts",
 	"service/src/features/checkout-inventory/execute.ts",
+	"service/src/features/checkout-inventory/holds.ts",
+	"service/src/features/checkout-inventory/pack.ts",
+	"service/src/storage/checkout-hold-schema.ts",
 	"service/src/features/checkout-inventory/index.ts",
 	"service/spec/managed-sku/public-entry.test.mjs",
 	"service/spec/stock-adjustment/domain.test.mjs",
@@ -348,6 +358,10 @@ export async function auditInventoryArchitecture(rootInput) {
 		}
 	}
 	const manifest = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
+	const worker = manifest.exports?.["./store-worker"];
+	if (worker?.default !== "./dist/store-worker.mjs" || worker?.types !== "./dist/store-worker.d.mts") {
+		findings.push("Store Worker RPC must use the separate built store-worker subpath");
+	}
 	if (manifest.scripts?.["audit:features"] !== "node scripts/check-architecture.mjs") {
 		findings.push("package audit:features must run the architecture check");
 	}

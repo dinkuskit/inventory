@@ -20,15 +20,33 @@ execFileSync("tar", ["-xf", artifact.tarballPath, "-C", extracted]);
 const backend = await readFile(resolve(extracted, "backend.js"));
 const manifest = JSON.parse(await readFile(resolve(extracted, "manifest.json"), "utf8"));
 // The portable React admin subpaths (#108) ship beside the plugin, never inside its sandbox.
-const leaked = [...findForbiddenRegistryCode(backend.toString("utf8")), ...["InventoryAdminApp", "createHttpAdminClient", "dk-inv"].filter(marker => backend.includes(marker))];
-if (leaked.length) throw new Error(`the Registry backend must not bundle the portable admin: ${leaked.join(", ")}`);
+const leaked = [
+  ...findForbiddenRegistryCode(backend.toString("utf8")),
+  ...["dinkuskit.com", "network:request", "connectionSession", "InventoryAdminApp", "createHttpAdminClient", "dk-inv"].filter(marker => backend.includes(marker)),
+];
+if (leaked.length) throw new Error(`forbidden Registry backend dependency: ${leaked.join(", ")}`);
 if (manifest.id !== "dinkus-inventory") throw new Error(`unexpected plugin id ${manifest.id}`);
-// The one public route is the store-proof receipt DinkusKit.com reads during Connect.
-if (manifest.routes.some(route => route.public && route.name !== "store-proof")) throw new Error("the Inventory plugin's only public route is store-proof");
+if (backend.byteLength > 120 * 1024) throw new Error("Registry backend exceeds 120 KiB reserve");
+const tools = ["inventory_stock_list", "inventory_sku_show", "inventory_low_stock", "inventory_propose_adjustment", "inventory_apply_adjustment"];
+const expected = ["admin", ...tools];
+if (manifest.allowedHosts?.length || manifest.capabilities?.length || manifest.routes.length !== expected.length ||
+    manifest.mcp?.tools.length !== tools.length) throw new Error("expected only private offline admin and five MCP tools");
+for (const name of expected) {
+  const route = manifest.routes.find(r => r.name === name);
+  const admin = name === "admin" || name === "inventory_apply_adjustment";
+  if (!route || route.public || route.response === "raw" || route.permission !== (admin ? "plugins:manage" : "plugins:read")) {
+    throw new Error(`invalid private route: ${name}`);
+  }
+  if (name === "admin") continue;
+  const tool = manifest.mcp.tools.find(t => t.name === name);
+  if (route.methods?.join() !== "POST" || !tool || tool.route !== name || tool.permission !== route.permission || tool.destructive !== admin) {
+    throw new Error(`invalid MCP declaration: ${name}`);
+  }
+}
 console.log([
   "registry_bundle=pass",
   `backend_bytes=${backend.byteLength}`,
   `headroom_bytes=${REGISTRY_FILE_LIMIT_BYTES - backend.byteLength}`,
   `backend_sha256=${createHash("sha256").update(backend).digest("hex")}`,
-  `hosts=${manifest.allowedHosts.join(",")}`,
+  `hosts=${(manifest.allowedHosts ?? []).join(",")}`,
 ].join(" "));

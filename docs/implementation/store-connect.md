@@ -1,4 +1,7 @@
-# Registry store connection
+# Registry store connection (historical)
+
+The [standalone build](../standalone.md) removes this client and its routes.
+This document describes the earlier hosted integration only.
 
 Inventory starts a Registry-compatible store-control challenge from the
 sandboxed EmDash plugin. The existing hosted Inventory service remains stock

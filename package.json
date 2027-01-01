@@ -1,7 +1,7 @@
 {
   "name": "@dinkuskit/inventory",
   "version": "0.1.1",
-  "description": "Connect and administer DinkusKit Inventory inside EmDash, with the dinkus-inventory CLI",
+  "description": "Standalone stock tracking inside EmDash and the dinkus-inventory CLI",
   "type": "module",
   "bin": {
     "dinkus-inventory": "./bin/dinkus-inventory.mjs"
@@ -13,6 +13,10 @@
       "default": "./dist/index.mjs"
     },
     "./sandbox": "./dist/plugin.mjs",
+    "./store-worker": {
+      "types": "./dist/store-worker.d.mts",
+      "default": "./dist/store-worker.mjs"
+    },
     "./admin-contract": {
       "types": "./dist/admin-contract.d.mts",
       "default": "./dist/admin-contract.mjs"
@@ -30,6 +34,8 @@
     "dist/plugin.mjs",
     "dist/plugin.d.mts",
     "dist/manifest.json",
+    "dist/store-worker.mjs",
+    "dist/store-worker.d.mts",
     "dist/admin-contract.mjs",
     "dist/admin-contract.d.mts",
     "dist/admin-ui.mjs",
@@ -66,8 +72,9 @@
     "node": ">=24.15.0 <25"
   },
   "scripts": {
-    "build": "emdash-plugin validate && emdash-plugin build && node scripts/check-registry-bundle.mjs && npm run build:admin",
+    "build": "emdash-plugin validate && emdash-plugin build && node scripts/check-registry-bundle.mjs && npm run build:admin && npm run build:store-worker",
     "build:admin": "node scripts/build-admin.mjs",
+    "build:store-worker": "node scripts/build-store-worker.mjs",
     "prepack": "npm run build 1>&2",
     "typecheck": "tsc --noEmit",
     "typecheck:admin": "tsc --project tsconfig.admin.json",
@@ -77,7 +84,7 @@
     "test:service": "npm --prefix service run test",
     "test:cloudflare": "npm --prefix service run test:cloudflare",
     "test:hosted": "npm --prefix service run test:hosted",
-    "test:handoff": "npm --prefix service run test:handoff",
+    "test:handoff": "cd service && node node_modules/vitest/vitest.mjs run --config ../vitest.hosted-client.config.ts",
     "typecheck:cloudflare": "npm --prefix service run typecheck",
     "bundle:plugin": "emdash-plugin bundle",
     "changeset": "changeset",
@@ -100,6 +107,7 @@
     "proof:stock-reservation:real": "bin/prove-stock-reservation-real"
   },
   "peerDependencies": {
+    "@cloudflare/kumo": "2.19.0",
     "emdash": "1.8.0",
     "react": ">=18"
   },
@@ -111,6 +119,7 @@
   "devDependencies": {
     "@changesets/changelog-github": "1.0.1",
     "@changesets/cli": "3.0.3",
+    "@cloudflare/kumo": "2.19.0",
     "@emdash-cms/blocks": "1.8.0",
     "@emdash-cms/plugin-cli": "0.13.9",
     "@emdash-cms/sandbox-workerd": "0.9.11",
