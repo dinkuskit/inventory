@@ -13,6 +13,10 @@
       "default": "./dist/index.mjs"
     },
     "./sandbox": "./dist/plugin.mjs",
+    "./store-worker": {
+      "types": "./dist/store-worker.d.mts",
+      "default": "./dist/store-worker.mjs"
+    },
     "./admin-contract": {
       "types": "./dist/admin-contract.d.mts",
       "default": "./dist/admin-contract.mjs"
@@ -30,6 +34,8 @@
     "dist/plugin.mjs",
     "dist/plugin.d.mts",
     "dist/manifest.json",
+    "dist/store-worker.mjs",
+    "dist/store-worker.d.mts",
     "dist/admin-contract.mjs",
     "dist/admin-contract.d.mts",
     "dist/admin-ui.mjs",
@@ -66,7 +72,8 @@
     "node": ">=24.15.0 <25"
   },
   "scripts": {
-    "build": "emdash-plugin validate && emdash-plugin build && node scripts/check-registry-bundle.mjs && npm run build:admin",
+    "build": "emdash-plugin validate && emdash-plugin build && node scripts/check-registry-bundle.mjs && npm run build:admin && npm run build:store-worker",
+    "build:store-worker": "node scripts/build-store-worker.mjs",
     "build:admin": "node scripts/build-admin.mjs",
     "prepack": "npm run build 1>&2",
     "typecheck": "tsc --noEmit",
@@ -111,6 +118,7 @@
   "devDependencies": {
     "@changesets/changelog-github": "1.0.1",
     "@changesets/cli": "3.0.3",
+    "@cloudflare/workers-types": "5.20260828.1",
     "@emdash-cms/blocks": "1.8.0",
     "@emdash-cms/plugin-cli": "0.13.9",
     "@emdash-cms/sandbox-workerd": "0.9.11",
@@ -124,6 +132,8 @@
     "miniflare": "5.20260826.0-alpha",
     "react": "19.2.8",
     "react-dom": "19.2.8",
+    "rolldown": "1.2.6",
+    "rolldown-plugin-dts": "0.28.0",
     "typescript": "7.0.2",
     "vitest": "4.1.11",
     "zod": "4.5.4"

@@ -24,6 +24,7 @@ export type {
 	StockRequest,
 	StockRequirement,
 } from "./domain.ts";
+export { packCheckoutTickets } from "./pack.ts";
 export {
 	checkoutTicketSiteId,
 	createCheckoutInventoryPort,

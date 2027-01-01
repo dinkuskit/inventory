@@ -13,18 +13,20 @@ import {
 	createExecuteStockTransferCommand, createReadStockTransfer, createReadStockTransferList,
 } from "../stock-transfer/index.ts";
 import {
-	checkoutTicketSiteId, createCheckoutInventoryPort, normalizeInventoryProviderBinding,
+	checkoutTicketSiteId, createCheckoutInventoryPort, normalizeInventoryProviderBinding, packCheckoutTickets,
 	type InventoryProviderBinding,
 } from "../checkout-inventory/index.ts";
 import {
-	createDeliverStock, createPackAllStock, createPackSomeStock, createPackStock,
+	createDeliverStock, createPackSomeStock,
 	createUndoDeliverStock, createUnpackStock, normalizeDeliverStockCommand,
-	normalizePackAllStockCommand, normalizePackSomeStockCommand, normalizePackStockCommand,
+	normalizePackSomeStockCommand, type PackStockCommandV1, type PackAllStockCommandV1,
 	normalizeUndoDeliverStockCommand, normalizeUnpackStockCommand,
 	type StockReservationResult,
 } from "../stock-reservation/index.ts";
 
 export { createInventoryAdmin, parseAdminInput } from "./admin.ts";
+export { validateFrozenHandoff } from "./handoff.ts";
+export type { FrozenHandoffPart, StoreBinding, StoreAuthority, DelegationReceipt } from "./handoff.ts";
 
 type Context = Readonly<{ siteId: string; poolId: string }>;
 type Action = Readonly<{ context: Context }>;
@@ -104,10 +106,16 @@ export function createLocalSingleStoreInventory({ store, siteId, poolId }: Conte
 				return execute(command, { principal });
 			};
 		}
+		async function pack(command: PackStockCommandV1 | PackAllStockCommandV1) {
+			admit(command);
+			const result = await packCheckoutTickets(store, command, principal, binding.defaultFulfillmentLocationId);
+			if (result.outcome === "unauthorized_ticket") throw new Error("unauthorized_ticket");
+			return result;
+		}
 		return {
 			...createCheckoutInventoryPort({ ...deps, siteId, binding, principal }),
-			pack: ticket(normalizePackStockCommand, createPackStock(deps)),
-			packAll: ticket(normalizePackAllStockCommand, createPackAllStock(deps)),
+			pack: (command: PackStockCommandV1) => pack(command),
+			packAll: (command: PackAllStockCommandV1) => pack(command),
 			packSome: ticket(normalizePackSomeStockCommand, createPackSomeStock(deps)),
 			unpack: ticket(normalizeUnpackStockCommand, createUnpackStock(deps)),
 			deliver: ticket(normalizeDeliverStockCommand, createDeliverStock(deps)),

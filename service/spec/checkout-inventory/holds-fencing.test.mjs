@@ -286,7 +286,7 @@ test("holds/release for unpinned (orderId, generation, kind) persists durable no
 	assert.deepEqual(lateAfterGen2.receipt, firstRelease.receipt);
 });
 
-test("generation fencing, Blocker #2 supersession prohibition, ALREADY_CONSUMED, and STALE_GENERATION", async (t) => {
+test("generation fencing, supersession prohibition, ALREADY_CONSUMED, and STALE_GENERATION", async (t) => {
 	const store = createLocalSqliteTestStore({
 		filePath: await databasePath(t, "fencing"),
 	});
@@ -338,7 +338,7 @@ test("generation fencing, Blocker #2 supersession prohibition, ALREADY_CONSUMED,
 	assert.equal(pin1Conflict.ok, false);
 	assert.equal(pin1Conflict.code, "HOLD_CONFLICT");
 
-	// OpenAI Round-4 Blocker #2: Superseding pin(G=2) is PROHIBITED while G=1 is still pinned (unresolved release obligation).
+	// Generation two must wait until generation one's release is resolved.
 	const blockedSupersede = await pin(
 		{
 			orderId: "order_fence",
@@ -801,7 +801,7 @@ test("linkedOperationId enforces 1:1 ownership and consume rejects HOLD_ALREADY_
 	assert.equal(conAfterDirectRelease.code, "HOLD_ALREADY_RELEASED");
 });
 
-test("fast-check model-check verifies generation monotonicity, Blocker #2, not-held tombstones, and consumption invariants", async (t) => {
+test("fast-check model-check verifies generation monotonicity, supersession, not-held tombstones, and consumption invariants", async (t) => {
 	const store = createLocalSqliteTestStore({
 		filePath: await databasePath(t, "fc-model"),
 	});

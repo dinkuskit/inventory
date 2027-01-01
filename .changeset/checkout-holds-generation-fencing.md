@@ -2,4 +2,4 @@
 "@dinkuskit/inventory": patch
 ---
 
-Add versioned checkout hold preflight (`holds/capabilities`), deterministic `(orderId, generation, kind)` hold references, durable `not-held` fencing tombstones, and monotonic generation fencing with atomic `pin`/`release`/`consume` serialization and unresolved-release supersession prohibition in `InventoryPool` (SQLite schema v10), hosted worker routes, and the EmDash plugin.
+Add `@dinkuskit/inventory/store-worker` for Store-owned SQLite checkout. Import a frozen multipart Standalone Stock Tracker handoff once and return its delegation receipt. The Durable Object fences stock commands by active generation and checkout holds by order generation, with capability preflight, durable `not-held` receipts and atomic pack plus consumption. The Registry plugin remains offline and cannot reserve stock.

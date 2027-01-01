@@ -1186,11 +1186,13 @@ class CloudflareSqliteInventoryTransaction implements InventoryTransaction {
 export class CloudflareSqliteInventoryStore implements InventoryStore {
 	readonly #storage: DurableObjectStorage;
 	readonly #poolId: string;
+	readonly #assertAuthority?: () => void;
 
 	constructor(
 		options: Readonly<{
 			storage: DurableObjectStorage;
 			poolId: string;
+			assertAuthority?: () => void;
 		}>,
 	) {
 		if (options?.storage === undefined) {
@@ -1201,6 +1203,13 @@ export class CloudflareSqliteInventoryStore implements InventoryStore {
 		}
 		this.#storage = options.storage;
 		this.#poolId = options.poolId.trim();
+		this.#assertAuthority = options.assertAuthority;
+		// A legacy service adapter must never open a Store Worker ledger as
+		// an unfenced pool, even if a namespace is accidentally reused.
+		if (!this.#assertAuthority && this.#storage.sql.exec(
+			"SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'store_authority'",
+		).toArray().length) throw new Error("STORE_AUTHORITY_REQUIRED");
+		this.#assertAuthority?.();
 	}
 
 	async runTransaction<T>(
@@ -1216,6 +1225,8 @@ export class CloudflareSqliteInventoryStore implements InventoryStore {
 		);
 		try {
 			return this.#storage.transactionSync(() => {
+				// Recheck after any async command digest, before replay or mutation.
+				this.#assertAuthority?.();
 				const value = operation(transaction);
 				if (value instanceof Promise) {
 					throw new TypeError(
@@ -1571,6 +1582,7 @@ export function createCloudflareSqliteInventoryStore(
 	options: Readonly<{
 		storage: DurableObjectStorage;
 		poolId: string;
+		assertAuthority?: () => void;
 	}>,
 ): CloudflareSqliteInventoryStore {
 	return new CloudflareSqliteInventoryStore(options);

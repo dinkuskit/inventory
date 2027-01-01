@@ -846,7 +846,7 @@ function pinInTransaction(
 		};
 	}
 
-	// 2. Enforce monotonic generation and OpenAI Round-4 Blocker #2 supersession gate.
+	// 2. A newer generation cannot strand an outstanding release obligation.
 	if (existingOwner !== null) {
 		if (input.generation < existingOwner.currentGeneration) {
 			return {

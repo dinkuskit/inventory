@@ -23,8 +23,8 @@ test("the root package is the public @dinkuskit/inventory plugin and CLI", () =>
 	assert.equal(json("emdash-plugin.jsonc").version, undefined, "package.json owns the version");
 });
 
-test("the packed tarball holds only the plugin, its manifest, the CLI and the portable admin subpaths", () => {
-	if (!existsSync(resolve(root, "dist/plugin.mjs")) || !existsSync(resolve(root, "dist/admin-ui.mjs"))) {
+test("the packed tarball holds only the plugin, its manifest, CLI, portable admin and Store Worker builds", () => {
+	if (!existsSync(resolve(root, "dist/plugin.mjs")) || !existsSync(resolve(root, "dist/admin-ui.mjs")) || !existsSync(resolve(root, "dist/store-worker.mjs"))) {
 		execFileSync("npm", ["run", "build"], { cwd: root, stdio: "pipe" });
 	}
 	const output = JSON.parse(
@@ -53,6 +53,8 @@ test("the packed tarball holds only the plugin, its manifest, the CLI and the po
 		"dist/manifest.json",
 		"dist/plugin.d.mts",
 		"dist/plugin.mjs",
+		"dist/store-worker.d.mts",
+		"dist/store-worker.mjs",
 		"emdash-plugin.jsonc",
 		"package.json",
 		"src/cli/commands.mjs",
@@ -61,6 +63,14 @@ test("the packed tarball holds only the plugin, its manifest, the CLI and the po
 		"src/cli/spec.mjs",
 		"src/client/inventory-client.mjs",
 	]);
+});
+
+test("the Store Worker is an explicit server-only subpath", () => {
+	assert.deepEqual(pkg.exports["./store-worker"], { types: "./dist/store-worker.d.mts", default: "./dist/store-worker.mjs" });
+	execFileSync(resolve(root, "node_modules/.bin/tsc"), ["--ignoreConfig", "--strict", "--noEmit", "--module", "esnext",
+		"--moduleResolution", "bundler", "--lib", "es2023", "--types", "@cloudflare/workers-types",
+		"tests/workflows/store-worker-consumer.ts"], { cwd: root, stdio: "inherit" });
+	assert.doesNotMatch(readFileSync(resolve(root, "dist/store-worker.mjs"), "utf8"), /inventory\.dinkuskit\.com|from ["'](?:react|emdash|node:)/);
 });
 
 test("the portable admin subpaths are built files with an optional React peer", () => {

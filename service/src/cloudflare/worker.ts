@@ -39,7 +39,6 @@ import {
 } from "../application/preview-confirm-opening-balance.ts";
 import {
 	InvalidOpeningBalanceCommandError,
-	normalizeCommandPrincipal,
 	type CommandPrincipal,
 	type OpeningBalancePreviewV1,
 	type OpeningBalanceResult,
@@ -54,11 +53,6 @@ import {
 import {
 	createPackAllStock,
 	createPackStock,
-	digestStockReservationCommand,
-	executePackAllStockInTransaction,
-	executePackStockInTransaction,
-	normalizePackAllStockCommand,
-	normalizePackStockCommand,
 	type PackAllStockCommandV1,
 	type PackStockCommandV1,
 	type StockReservationResult,
@@ -70,11 +64,10 @@ import {
 } from "../features/stock-transfer/index.ts";
 import {
 	InvalidCheckoutHoldRequestError,
-	checkoutTicketSiteId,
+	packCheckoutTickets,
 	createConsumeCheckoutHold,
 	createPinCheckoutHold,
 	createReleaseCheckoutHold,
-	markLinkedCheckoutHoldsConsumedForTickets,
 	negotiateCheckoutHoldCapabilities,
 	type CheckoutHoldCapabilitiesResponse,
 	type CheckoutHoldConsumeResult,
@@ -302,46 +295,10 @@ export class InventoryPool extends DurableObject<InventoryWorkerEnv> {
 		commandInput: PackStockCommandV1 | PackAllStockCommandV1,
 		execution: { principal: CommandPrincipal },
 	): Promise<StockReservationResult | { outcome: "unauthorized_ticket" }> {
-		const command = commandInput.type === "stock.pack"
-			? normalizePackStockCommand(commandInput)
-			: normalizePackAllStockCommand(commandInput);
-		const principal = normalizeCommandPrincipal(execution.principal);
-		const commandDigest = await digestStockReservationCommand(command);
 		const store = createCloudflareSqliteInventoryStore({
-			storage: this.ctx.storage,
-			poolId: command.context.poolId,
+			storage: this.ctx.storage, poolId: commandInput.context.poolId,
 		});
-		const ticketIds = command.type === "stock.pack"
-			? [command.payload.reservationId]
-			: command.payload.reservationIds;
-		const deps = {
-			now: () => new Date(),
-			createReceiptId: () => crypto.randomUUID(),
-		};
-		return store.runTransaction(command.context.poolId, (transaction) => {
-			const owners = new Map();
-			if (
-				ticketIds.some(
-					(ticketId) => checkoutTicketSiteId(transaction, ticketId, owners) !== command.context.siteId,
-				)
-			) {
-				return { outcome: "unauthorized_ticket" } as const;
-			}
-			const result = command.type === "stock.pack"
-				? executePackStockInTransaction(transaction, command, principal, commandDigest, deps)
-				: executePackAllStockInTransaction(transaction, command, principal, commandDigest, deps);
-			if (result.outcome === "packed" || result.outcome === "packed_all") {
-				markLinkedCheckoutHoldsConsumedForTickets(
-					transaction,
-					command.context.siteId,
-					command.context.poolId,
-					ticketIds,
-					command.commandId,
-					deps,
-				);
-			}
-			return result;
-		});
+		return packCheckoutTickets(store, commandInput, execution.principal);
 	}
 
 	async checkoutHoldCapabilities(

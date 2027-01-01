@@ -1,0 +1,5 @@
+{
+	"extends": "./service/tsconfig.json",
+	"compilerOptions": { "rootDir": ".", "noEmit": false, "declaration": true, "emitDeclarationOnly": true },
+	"include": ["service/src/cloudflare/store-worker.ts"]
+}

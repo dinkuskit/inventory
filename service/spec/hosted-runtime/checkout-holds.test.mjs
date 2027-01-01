@@ -44,7 +44,7 @@ describe("hosted checkout holds, generation fencing, and protocol preflight on r
 		expect((await unreadyRes.json()).error).toBe("inventory_not_ready");
 	});
 
-	it("enforces versioned capabilities, durable not-held tombstones, generation fencing, Blocker #2, and consumption in Pool DO", async () => {
+	it("enforces versioned capabilities, durable not-held tombstones, generation fencing, supersession, and consumption in Pool DO", async () => {
 		const principal = { accountId: "acct_holds_live", siteId: "site_holds_live" };
 		const handler = createHostedInventoryHandler(env, async () => principal);
 		const connected = await env.INVENTORY_ACCOUNTS.getByName(principal.accountId).connectAccount(principal, {
@@ -126,7 +126,7 @@ describe("hosted checkout holds, generation fencing, and protocol preflight on r
 		expect(latePin1.status).toBe(409);
 		expect((await latePin1.json()).code).toBe("HOLD_FENCED_NOT_HELD");
 
-		// 3. Pin gen 2, test Blocker #2 supersession prohibition for gen 3, then release gen 2, pin gen 3, consume gen 3
+		// 3. Pin gen 2, test supersession prohibition for gen 3, then release gen 2, pin gen 3, consume gen 3
 		const pin2 = await handler(holdRequest("/v1/checkout/holds/pin", {
 			orderId: "order_cf_1",
 			generation: 2,
