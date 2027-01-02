@@ -1,5 +1,29 @@
 # @dinkuskit/inventory
 
+## 0.2.0
+
+### Minor Changes
+
+- [#136](https://github.com/dinkuskit/inventory/pull/136) [`5461c6a`](https://github.com/dinkuskit/inventory/commit/5461c6af36c90f1b6012c1749902c05c38d3bb3c) Thanks [@saariuslystoned](https://github.com/saariuslystoned)! - `@dinkuskit/inventory/admin-ui` now renders with `@cloudflare/kumo` components and tokens, so the React workbench matches EmDash Admin in light and dark mode. `@cloudflare/kumo` 2.19.0 is a new peer dependency, the version EmDash 1.8.0 already installs. Hosts other than EmDash Admin must load Kumo's stylesheet; `inventory-admin.css` now holds layout only. The Registry plugin is unchanged and contains no React or Kumo.
+
+- [#137](https://github.com/dinkuskit/inventory/pull/137) [`c587390`](https://github.com/dinkuskit/inventory/commit/c587390a532187893fdeb4599a35b36da805d18d) Thanks [@saariuslystoned](https://github.com/saariuslystoned)! - Add `@dinkuskit/inventory/store-worker` for Store-owned SQLite checkout. Import a frozen multipart Standalone Stock Tracker handoff once and return its delegation receipt. The Durable Object fences stock commands by active generation and checkout holds by order generation, with capability preflight, durable `not-held` receipts and atomic pack plus consumption. The Registry plugin remains offline and cannot reserve stock.
+
+- [#135](https://github.com/dinkuskit/inventory/pull/135) [`b9fac47`](https://github.com/dinkuskit/inventory/commit/b9fac474a06b7df74587ef8bcd09d0c49d01c1fa) Thanks [@saariuslystoned](https://github.com/saariuslystoned)! - Add native EmDash MCP tools to inspect stock, draft adjustments and apply independently approved corrections through the Inventory ledger.
+
+- [#134](https://github.com/dinkuskit/inventory/pull/134) [`7c80f82`](https://github.com/dinkuskit/inventory/commit/7c80f82d08be9993bc8b606eec74fb33020cc9f1) Thanks [@saariuslystoned](https://github.com/saariuslystoned)! - Replace hosted Connect with a standalone EmDash stock tracker. Count, receive and adjust stock locally, export separate JSON backups, or freeze the dataset for a one-way Store Worker handoff. Existing hosted stock is not imported. Checkout enforcement requires a separate managed integration.
+
+### Patch Changes
+
+- [#122](https://github.com/dinkuskit/inventory/pull/122) [`ff7212f`](https://github.com/dinkuskit/inventory/commit/ff7212ff71c68fcfd23b2933f771d7312ee81d8a) Thanks [@saarius](https://github.com/saarius)! - The Inventory service now returns packing tickets in the order products first appear in the basket, even when a SKU ID has extra spaces. Retrying with the spaces removed keeps the same ticket order.
+
+- [#129](https://github.com/dinkuskit/inventory/pull/129) [`95d35ce`](https://github.com/dinkuskit/inventory/commit/95d35ce6c07032a3372c5c9c63e2ab7439341d22) Thanks [@saariuslystoned](https://github.com/saariuslystoned)! - Harden CLI pending-command replay, envelope integrity, redirect prevention, and cross-process locking (`dinkuskit.inventory.cli-pending/v2`, strict `v1` continuity, runtime `resolveConnection` authorization, `redirect: "error"`, crash-released `node:sqlite` advisory locks, and unified terminal decoding).
+
+- [#128](https://github.com/dinkuskit/inventory/pull/128) [`ac43a14`](https://github.com/dinkuskit/inventory/commit/ac43a1431e0c1e38536733bfb2ffc4f8d5470808) Thanks [@saariuslystoned](https://github.com/saariuslystoned)! - Add SQLite expression and partial indexes on `inventory_receipts` so receipt history and revert queries stay indexed as receipt logs grow.
+
+- [#125](https://github.com/dinkuskit/inventory/pull/125) [`aa3e669`](https://github.com/dinkuskit/inventory/commit/aa3e66979f14d40e08fbf2b2f4735abe27f2a760) Thanks [@saarius](https://github.com/saarius)! - In the portable Inventory admin, a successful retry now clears the stock drawer’s quantity and note just like a normal save. This helps prevent logging the same adjustment or off-sale return twice after a connection loss.
+
+- [#121](https://github.com/dinkuskit/inventory/pull/121) [`3aa0eca`](https://github.com/dinkuskit/inventory/commit/3aa0eca67ab0ba3a2be7013134fdab3996e447af) Thanks [@saarius](https://github.com/saarius)! - The Inventory service now rejects unpacking a ticket if its original location was archived or its SKU was untracked. Restore an archived location before trying again with a new command ID.
+
 ## 0.1.1
 
 ### Patch Changes
